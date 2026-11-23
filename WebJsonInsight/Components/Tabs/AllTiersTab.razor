@@ -145,8 +145,11 @@ else
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var row in Vm.Rows)
-                            {
+                            @* Virtualized: only the rows in view (plus an overscan) are in the DOM.
+                               A prod-sized tree is hundreds of rows × one cell per tier, and putting all of
+                               them into the WebView on every pull was most of what made a pull feel slow on
+                               macOS. Spacers are rows so the table layout survives. *@
+                            <Virtualize Items="Vm.Rows" Context="row" ItemSize="29" OverscanCount="30" SpacerElement="tr">
                                 <tr class="@RowClass(row)" @key="row.Path"
                                     @onclick="() => Vm.SelectedRow = row">
 
@@ -200,7 +203,7 @@ else
                                         }
                                     </td>
                                 </tr>
-                            }
+                            </Virtualize>
                         </tbody>
                     </table>
 

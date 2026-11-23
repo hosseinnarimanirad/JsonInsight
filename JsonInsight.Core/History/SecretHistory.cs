@@ -132,9 +132,10 @@ public sealed class SecretHistory
             {
                 read.Add(await ReadOneAsync(client, tier, wanted[i].Version, cancellationToken).ConfigureAwait(false));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                skipped.Add((wanted[i].Version, ex.Message));
+                // A timeout is one version's failure, skipped with its reason like any other.
+                skipped.Add((wanted[i].Version, VaultClient.DescribeFailure(ex, cancellationToken)));
             }
         }
 

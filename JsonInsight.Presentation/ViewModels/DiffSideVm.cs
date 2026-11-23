@@ -219,12 +219,13 @@ public sealed partial class DiffSideVm : ObservableObject
             SetSelected(Versions[0]);
             Status = Describe(metadata);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
+            // Superseded or closed: the newer request owns the status line.
         }
         catch (Exception ex)
         {
-            Status = ex.Message;
+            Status = VaultClient.DescribeFailure(ex, token);
         }
         finally
         {
@@ -253,12 +254,13 @@ public sealed partial class DiffSideVm : ObservableObject
             Old = old;
             Status = null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
+            // Superseded or closed: the newer request owns the status line.
         }
         catch (Exception ex)
         {
-            Status = ex.Message;
+            Status = VaultClient.DescribeFailure(ex, token);
         }
         finally
         {

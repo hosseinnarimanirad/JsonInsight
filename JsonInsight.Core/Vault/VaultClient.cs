@@ -88,8 +88,14 @@ public sealed class VaultClient : IDisposable
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// How long opening the TCP connection may take, separately from <see cref="Timeout"/>. A host
+    /// that silently drops packets (a VPN split tunnel, a firewall) would otherwise spend the whole
+    /// 30 s before saying anything; this makes "cannot reach it" a five-second answer.
+    /// </summary>
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
+
     private readonly HttpClient _client;
-    private readonly HttpClientHandler _handler;
     private readonly string _address;
 
     public VaultClient(VaultConnection connection)
@@ -106,15 +112,10 @@ public sealed class VaultClient : IDisposable
             throw new InvalidOperationException($"Vault address is not a valid absolute URL: {_address}");
         }
 
-        _handler = new HttpClientHandler();
-        if (connection.AllowInsecureTls)
-        {
-            // Opt-in per connection, for an internal Vault behind a self-signed certificate.
-            _handler.ServerCertificateCustomValidationCallback =
-                HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
-        }
+        var handler = VaultHttpHandlers.For(connection.AllowInsecureTls);
 
-        _client = new HttpClient(_handler) { BaseAddress = baseUri, Timeout = Timeout };
+        // disposeHandler: false — the pool outlives this client, which is the point of it.
+        _client = new HttpClient(handler, disposeHandler: false) { BaseAddress = baseUri, Timeout = Timeout };
         _client.DefaultRequestHeaders.Add("X-Vault-Token", connection.Token.Trim());
 
         if (!string.IsNullOrWhiteSpace(connection.Namespace))
@@ -638,9 +639,42 @@ public sealed class VaultClient : IDisposable
         return trimmed.Length <= 400 ? trimmed : string.Concat(trimmed.AsSpan(0, 400), "…");
     }
 
-    public void Dispose()
+    /// <summary>
+    /// The sentence for a failure that is a timeout, or null when it is not one. A caller's own
+    /// cancellation is not a timeout and is not described as one: blaming Vault for a press of
+    /// Cancel is the wrong sentence.
+    /// </summary>
+    public static string? DescribeTimeout(Exception ex, CancellationToken cancellationToken)
     {
-        _client.Dispose();
-        _handler.Dispose();
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is TimeoutException or OperationCanceledException)
+            {
+                return $"timed out ({TimeoutLimits})";
+            }
+        }
+
+        return null;
     }
+
+    /// <summary>
+    /// The sentence for any failed Vault call: the timeout wording when it was one, otherwise the
+    /// exception's own message. Callers filter out their own cancellation first, so it stays silent.
+    /// </summary>
+    public static string DescribeFailure(Exception ex, CancellationToken cancellationToken) =>
+        DescribeTimeout(ex, cancellationToken) ?? ex.Message;
+
+    /// <summary>
+    /// The two limits a timeout can have hit, in words. One phrase for every message that reports a
+    /// timeout, so none of them can name a limit that is no longer the one in force.
+    /// </summary>
+    public static string TimeoutLimits =>
+        $"no connection within {ConnectTimeout.TotalSeconds:0}s, or no answer within {Timeout.TotalSeconds:0}s";
+
+    public void Dispose() => _client.Dispose();
 }

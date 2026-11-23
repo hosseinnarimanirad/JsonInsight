@@ -134,7 +134,7 @@ public sealed partial class TiersVm : ObservableObject
     [ObservableProperty]
     private string _pullStatus = string.Empty;
 
-    public ObservableCollection<TierRowVm> Rows { get; } = [];
+    public BulkObservableCollection<TierRowVm> Rows { get; } = [];
 
     public ObservableCollection<SectionVm> Sections { get; } = [];
 
@@ -440,8 +440,12 @@ public sealed partial class TiersVm : ObservableObject
         // store per node would be the same answer computed a few hundred times.
         _touched = _main.Store.ChangedPaths();
 
-        Rows.Clear();
-        Emit(_root, 0);
+        // Built aside and swapped in with one notification. Adding row by row raised one
+        // CollectionChanged per row, and the Blazor window re-renders the whole grid on each of them,
+        // so a prod-sized tree was hundreds of full renders per pull.
+        var rows = new List<TierRowVm>();
+        Emit(_root, 0, rows);
+        Rows.ReplaceAll(rows);
 
         MarkPendingRows();
 
@@ -635,7 +639,7 @@ public sealed partial class TiersVm : ObservableObject
         }
     }
 
-    private void Emit(DiffNode parent, int depth)
+    private void Emit(DiffNode parent, int depth, List<TierRowVm> rows)
     {
         foreach (var node in parent.Children.OrderBy(n => n.Segment, StringComparer.Ordinal))
         {
@@ -651,7 +655,7 @@ public sealed partial class TiersVm : ObservableObject
 
             if (isLeafRow && !rollup)
             {
-                Rows.Add(new TierRowVm
+                rows.Add(new TierRowVm
                 {
                     Node = node,
                     Depth = depth,
@@ -663,7 +667,7 @@ public sealed partial class TiersVm : ObservableObject
 
             var expanded = !_collapsed.Contains(node.Path) && !rollup;
 
-            Rows.Add(new TierRowVm
+            rows.Add(new TierRowVm
             {
                 Node = node,
                 Depth = depth,
@@ -677,7 +681,7 @@ public sealed partial class TiersVm : ObservableObject
 
             if (expanded || (rollup && !_collapsed.Contains(node.Path) && _expandedRollups.Contains(node.Path)))
             {
-                Emit(node, depth + 1);
+                Emit(node, depth + 1, rows);
             }
         }
     }

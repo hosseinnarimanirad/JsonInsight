@@ -95,40 +95,65 @@ public sealed class TierRefresher
         VaultSettings settings,
         CancellationToken cancellationToken = default)
     {
+        // Every tier is read at once, so the wait is the slowest tier rather than the sum of all of
+        // them, and one host that does not answer no longer holds every tier after it hostage. The
+        // loads share nothing mutable: the flattener is read-only and each read has its own client.
+        // Task.WhenAll keeps input order, so the report still lists the tiers as tiers.json does.
+        var results = await Task
+            .WhenAll(tiers.Tiers.Select(definition => LoadAsync(definition, settings, cancellationToken)))
+            .ConfigureAwait(false);
+
         var documents = new List<TierDocument>();
         var unavailable = new List<TierUnavailable>();
         var lines = new List<TierRefreshLine>();
 
-        foreach (var definition in tiers.Tiers)
+        for (var i = 0; i < results.Length; i++)
         {
-            if (!_providers.TryGetValue(definition.Kind, out var provider))
-            {
-                unavailable.Add(new TierUnavailable(definition, $"no provider registered for {definition.Kind}"));
-                lines.Add(new TierRefreshLine(definition.Id, TierRefreshOutcome.NotConfigured,
-                    $"not configured — no provider registered for {definition.Kind}."));
-                continue;
-            }
-
-            var result = await provider.LoadAsync(definition, settings, cancellationToken).ConfigureAwait(false);
-
-            if (result.Succeeded)
-            {
-                documents.Add(result.Document!);
-                lines.Add(new TierRefreshLine(definition.Id, TierRefreshOutcome.Refreshed,
-                    $"{result.Detail ?? Describe(definition.Kind)}, {result.Document!.Flat.Count} keys."));
-                continue;
-            }
-
-            unavailable.Add(new TierUnavailable(definition, result.Problem!));
-            lines.Add(new TierRefreshLine(
-                definition.Id,
-                result.NotConfigured ? TierRefreshOutcome.NotConfigured : TierRefreshOutcome.Unavailable,
-                result.NotConfigured
-                    ? $"not configured — {result.Problem}."
-                    : $"unavailable — {result.Problem}"));
+            Record(tiers.Tiers[i], results[i], documents, unavailable, lines);
         }
 
         return new TierRefreshReport(documents, unavailable, lines);
+    }
+
+    /// <summary>
+    /// One tier's read, through the provider its kind names. A kind with no provider is answered as
+    /// not configured rather than thrown, so a partially-configured catalog still opens.
+    /// </summary>
+    private Task<SourceLoadResult> LoadAsync(
+        TierDefinition definition,
+        VaultSettings settings,
+        CancellationToken cancellationToken) =>
+        _providers.TryGetValue(definition.Kind, out var provider)
+            ? provider.LoadAsync(definition, settings, cancellationToken)
+            : Task.FromResult(new SourceLoadResult(
+                definition.Id, null, $"no provider registered for {definition.Kind}")
+            {
+                NotConfigured = true,
+            });
+
+    /// <summary>Files one tier's result under the document, the unavailable list and the report line it belongs to.</summary>
+    private static void Record(
+        TierDefinition definition,
+        SourceLoadResult result,
+        List<TierDocument> documents,
+        List<TierUnavailable> unavailable,
+        List<TierRefreshLine> lines)
+    {
+        if (result.Succeeded)
+        {
+            documents.Add(result.Document!);
+            lines.Add(new TierRefreshLine(definition.Id, TierRefreshOutcome.Refreshed,
+                $"{result.Detail ?? Describe(definition.Kind)}, {result.Document!.Flat.Count} keys."));
+            return;
+        }
+
+        unavailable.Add(new TierUnavailable(definition, result.Problem!));
+        lines.Add(new TierRefreshLine(
+            definition.Id,
+            result.NotConfigured ? TierRefreshOutcome.NotConfigured : TierRefreshOutcome.Unavailable,
+            result.NotConfigured
+                ? $"not configured — {result.Problem}."
+                : $"unavailable — {result.Problem}"));
     }
 
     private static string Describe(SourceKind kind) => kind switch

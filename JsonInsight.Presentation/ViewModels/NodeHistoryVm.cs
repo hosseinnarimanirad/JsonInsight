@@ -204,9 +204,10 @@ public sealed partial class NodeHistoryVm : ObservableObject, IDisposable
                 {
                     read.Add(await _reader.ReadAsync(Tier, readable[i].Version, token));
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!token.IsCancellationRequested)
                 {
-                    skipped.Add((readable[i].Version, ex.Message));
+                    // A timeout is one version's failure, skipped with its reason like any other.
+                    skipped.Add((readable[i].Version, VaultClient.DescribeFailure(ex, token)));
                 }
             }
 
@@ -224,12 +225,12 @@ public sealed partial class NodeHistoryVm : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ShowAllLabel));
             Rebuild();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            Status = ex.Message;
+            Status = VaultClient.DescribeFailure(ex, token);
         }
         finally
         {

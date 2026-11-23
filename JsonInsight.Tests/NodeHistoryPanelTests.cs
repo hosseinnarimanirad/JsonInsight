@@ -112,6 +112,36 @@ public sealed class NodeHistoryPanelTests
     }
 
     [Fact]
+    public async Task A_timed_out_read_says_so_instead_of_going_quiet()
+    {
+        var main = new MainVm(vaultAtStartup: false);
+        main.Seed(Fixtures.Documents);
+
+        var vm = main.JsonEditor!;
+        vm.Tier = vm.Tiers.First(t => t.Id.Equals("dev", StringComparison.OrdinalIgnoreCase));
+        vm.ExpandAllCommand.Execute(null);
+        vm.HistoryReader = new TimingOutHistoryReader();
+
+        vm.ShowHistoryCommand.Execute(vm.Nodes.First(n => vm.Tier.Flat.Leaves.Values.Any(l => l.Path == n.Path)));
+        await vm.History!.Loading;
+
+        // HttpClient reports its own timeout as a TaskCanceledException nobody asked for. It used to
+        // be taken for a cancel and swallowed, leaving "Reading the version list…" on screen forever.
+        Assert.Equal($"timed out ({VaultClient.TimeoutLimits})", vm.History.Status);
+    }
+
+    private sealed class TimingOutHistoryReader : IHistoryReader
+    {
+        public string? Unavailable(TierDocument tier) => null;
+
+        public Task<VaultSecretMetadata> ListAsync(TierDocument tier, CancellationToken cancellationToken) =>
+            Task.FromException<VaultSecretMetadata>(new TaskCanceledException("elapsed", new TimeoutException()));
+
+        public Task<SecretVersion> ReadAsync(TierDocument tier, int version, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
     public async Task The_newest_older_version_is_picked_and_diffed_against_the_editor()
     {
         var o = await Open();

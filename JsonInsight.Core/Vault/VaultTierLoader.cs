@@ -81,14 +81,13 @@ public sealed class VaultTierLoader
 
             return new VaultTierResult(definition.Id, Build(definition, pulled), pulled, null);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return new VaultTierResult(definition.Id, null, null,
-                $"timed out after {VaultClient.Timeout.TotalSeconds:0}s");
+            return new VaultTierResult(definition.Id, null, null, "cancelled before Vault answered");
         }
         catch (Exception ex)
         {
-            return new VaultTierResult(definition.Id, null, null, ex.Message);
+            return new VaultTierResult(definition.Id, null, null, VaultClient.DescribeFailure(ex, cancellationToken));
         }
     }
 

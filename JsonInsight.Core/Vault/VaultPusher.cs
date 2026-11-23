@@ -229,7 +229,7 @@ public sealed class VaultPusher
         catch (OperationCanceledException)
         {
             return PushPreflight.Failed(
-                $"Reading {secretPath} timed out after {VaultClient.Timeout.TotalSeconds:0}s. Nothing was sent.");
+                $"Reading {secretPath} timed out ({VaultClient.TimeoutLimits}). Nothing was sent.");
         }
         catch (Exception ex)
         {
@@ -314,7 +314,7 @@ public sealed class VaultPusher
         catch (OperationCanceledException)
         {
             return new PushResult(false, null,
-                $"Timed out after {VaultClient.Timeout.TotalSeconds:0}s. Read Vault again before retrying — " +
+                $"Timed out ({VaultClient.TimeoutLimits}). Read Vault again before retrying — " +
                 "a timeout does not say whether the write landed.", notes);
         }
         catch (Exception ex)
