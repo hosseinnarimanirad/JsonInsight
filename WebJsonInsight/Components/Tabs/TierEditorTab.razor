@@ -57,6 +57,11 @@ else
                         title="Back to the state this tier was opened in. Itself undoable.">
                     Revert all
                 </button>
+                <button class="btn btn-small" disabled="@(Vm.Editor is null)"
+                        @onclick="() => Vm.ExportKeysCommand.Execute(null)"
+                        title="Save this whole tier to a JSON file with only its keys: every value emptied by type (&quot;&quot;, 0, false), arrays of objects cut to one item. No value leaves, secrets included.">
+                    Export keys
+                </button>
 
                 <button class="btn btn-small @(Vm.ShowingComparison ? "toggled" : "")"
                         disabled="@(!Vm.CanCompare)"

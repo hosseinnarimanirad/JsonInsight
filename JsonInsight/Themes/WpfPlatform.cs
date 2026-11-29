@@ -51,6 +51,29 @@ internal sealed class WpfFilePicker : IFilePicker
 
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
+
+    public string? SaveFile(string title, IReadOnlyList<string> filter, string suggestedName, string? startingDirectory = null)
+    {
+        var extensions = filter.Count == 0 ? ["json"] : filter;
+        var patterns = string.Join(';', extensions.Select(e => $"*.{e}"));
+
+        var dialog = new SaveFileDialog
+        {
+            Title = title,
+            Filter = $"JSON files ({patterns})|{patterns}|All files (*.*)|*.*",
+            FileName = suggestedName,
+            DefaultExt = extensions[0],
+            AddExtension = true,
+            OverwritePrompt = true,
+        };
+
+        if (!string.IsNullOrWhiteSpace(startingDirectory))
+        {
+            dialog.InitialDirectory = startingDirectory;
+        }
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
 }
 
 internal sealed class WpfThemeService : IThemeService

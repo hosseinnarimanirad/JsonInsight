@@ -59,6 +59,9 @@
                                 Command="{Binding RevertAllCommand}" IsEnabled="{Binding IsModified}"
                                 Margin="0,0,6,0"
                                 ToolTip="Back to the state this tier was opened in. Itself undoable." />
+                        <Button Style="{StaticResource Button.Small}" Content="Export keys"
+                                Command="{Binding ExportKeysCommand}" Margin="0,0,6,0"
+                                ToolTip="Save this whole tier to a JSON file with only its keys: every value emptied by type (&quot;&quot;, 0, false), arrays of objects cut to one item. No value leaves, secrets included." />
                         <!-- A mode, not an action, so the button stays lit while it is on. A
                              DataTrigger cannot swap the Style it lives in, so the on-state is
                              painted with the same accent brushes Button.Primary uses. -->

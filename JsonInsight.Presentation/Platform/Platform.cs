@@ -56,6 +56,13 @@ public interface IFilePicker
     /// in the interface would make every other host parse it back apart.
     /// </param>
     string? OpenFile(string title, IReadOnlyList<string> filter, string? startingDirectory = null);
+
+    /// <summary>
+    /// Asks where to write a new file. Returns the chosen path or null when the dialog is cancelled.
+    /// Whether to overwrite an existing file is the dialog's question, not the caller's.
+    /// </summary>
+    /// <param name="suggestedName">The file name the dialog opens with, e.g. <c>prod.keys.json</c>.</param>
+    string? SaveFile(string title, IReadOnlyList<string> filter, string suggestedName, string? startingDirectory = null);
 }
 
 public enum AppTheme
@@ -83,6 +90,8 @@ internal sealed class NoClipboard : IClipboard
 internal sealed class NoFilePicker : IFilePicker
 {
     public string? OpenFile(string title, IReadOnlyList<string> filter, string? startingDirectory = null) => null;
+
+    public string? SaveFile(string title, IReadOnlyList<string> filter, string suggestedName, string? startingDirectory = null) => null;
 }
 
 /// <summary>

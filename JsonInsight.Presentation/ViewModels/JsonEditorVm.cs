@@ -1372,6 +1372,55 @@ public sealed partial class JsonEditorVm : ObservableObject
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    /// <summary>
+    /// Saves the whole tier to a file with every value emptied by its type and only the keys left
+    /// (see <see cref="KeySkeleton"/>). It reads the document as edited, so the keys match what the
+    /// tree shows, unsaved changes included. The values never reach the file, secrets included, so
+    /// the result can be handed to someone who needs the shape of a tier but not what it holds.
+    /// </summary>
+    [RelayCommand]
+    private void ExportKeys()
+    {
+        if (Editor is null || Tier is null)
+        {
+            return;
+        }
+
+        var path = JsonInsight.Platform.Platform.FilePicker.SaveFile(
+            $"Export {Tier.Label} keys", ["json"], $"{Tier.Id}.keys.json");
+        if (path is null)
+        {
+            return;
+        }
+
+        try
+        {
+            ExportKeysTo(path);
+        }
+        catch (Exception ex)
+        {
+            Error = $"Could not export: {ex.Message}";
+            return;
+        }
+
+        Error = null;
+        Message = Editor.IsModified
+            ? $"Exported the keys of {Tier.Label} to {path}, including your unpushed changes."
+            : $"Exported the keys of {Tier.Label} to {path}.";
+    }
+
+    /// <summary>The file half of <see cref="ExportKeys"/>, apart from the dialog so a test can reach it.</summary>
+    internal void ExportKeysTo(string path)
+    {
+        if (Editor is null)
+        {
+            throw new InvalidOperationException("No document is open.");
+        }
+
+        var skeleton = KeySkeleton.Of(Editor.Working) ?? new JsonObject();
+        File.WriteAllBytes(path, OrdinalJsonWriter.Serialize(skeleton));
+    }
+
     private void CopySubtree(JsonNodeVm? node, bool withKey)
     {
         node ??= SelectedNode;

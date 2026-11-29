@@ -73,6 +73,24 @@ public sealed class PhotinoFilePicker : IFilePicker
 
         return results is { Length: > 0 } ? results[0] : null;
     }
+
+    public string? SaveFile(string title, IReadOnlyList<string> filter, string suggestedName, string? startingDirectory = null)
+    {
+        var extensions = filter.Count == 0 ? ["json"] : filter.ToArray();
+
+        // Photino's save dialog takes a default path rather than a separate file name, so the
+        // suggested name rides on the starting directory when there is one.
+        var defaultPath = string.IsNullOrWhiteSpace(startingDirectory)
+            ? suggestedName
+            : Path.Combine(startingDirectory, suggestedName);
+
+        var result = _window.ShowSaveFile(
+            title: title,
+            defaultPath: defaultPath,
+            filters: [("JSON", extensions), ("All files", ["*"])]);
+
+        return string.IsNullOrWhiteSpace(result) ? null : result;
+    }
 }
 
 /// <summary>
