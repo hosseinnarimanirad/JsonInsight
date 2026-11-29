@@ -12,8 +12,8 @@
         model do the rest. Text that does not parse yet is not an error - it is a value on its way in.
 
       * The tree is RE-MARKED IN PLACE rather than rebuilt. That is the view model's doing too, and it
-        is why the caret survives a keystroke. The @key on each row is what keeps Blazor from throwing
-        the <textarea> away and taking the caret with it.
+        is why the caret survives a keystroke. The @key on each row is what keeps Blazor from rebuilding
+        the rows, and the pane is a CodePane that CodeMirror owns, so a re-render never touches it.
 *@
 @inherits ObservingComponent<JsonEditorVm>
 @inject IJSRuntime Js
@@ -229,32 +229,29 @@ else
                         </div>
                     }
                 </div>
+
+                @* The selected node's path, under the tree it was picked from: the name of what
+                   Update node replaces, as the All tiers strip shows it. Its own line, so a deep
+                   path has the column's whole width. Click to copy — the path, never the value. *@
+                <div class="tree-path">
+                    @if (Vm.SelectedPath.Length > 0)
+                    {
+                        <button class="row-copy visible" title="Copy this path to the clipboard"
+                                @onclick="() => Vm.CopySelectedPathCommand.Execute(null)">
+                            <Icon Name="copy" Size="11" />
+                        </button>
+                    }
+                    <button class="detail-path" title="@Vm.PathLabel"
+                            disabled="@(Vm.SelectedPath.Length == 0)"
+                            @onclick="() => Vm.CopySelectedPathCommand.Execute(null)">@Vm.PathLabel</button>
+                </div>
             </div>
 
             @* -------------------------------- Pane -------------------------------- *@
             <div class="card card-flush editor-pane">
                 <div class="pane-head">
-                    @if (Vm.ShowingEditorText)
-                    {
-                        @* The node's path, as the All tiers strip shows it: the name of what Update
-                           node replaces. Click to copy — the path, never the value. *@
-                        <span class="pane-path">
-                            @if (Vm.SelectedPath.Length > 0)
-                            {
-                                <button class="row-copy visible" title="Copy this path to the clipboard"
-                                        @onclick="() => Vm.CopySelectedPathCommand.Execute(null)">
-                                    <Icon Name="copy" Size="11" />
-                                </button>
-                            }
-                            <button class="detail-path" title="Click to copy this path. The pane holds this node's whole subtree; Update node replaces it with whatever is there — not a patch."
-                                    disabled="@(Vm.SelectedPath.Length == 0)"
-                                    @onclick="() => Vm.CopySelectedPathCommand.Execute(null)">@Vm.PathLabel</button>
-                        </span>
-                    }
-                    else
-                    {
-                        <span class="section-label">@Vm.PaneHeader</span>
-                    }
+                    @* What the pane holds. The selected node's path is at the foot of the tree. *@
+                    <span class="section-label">@Vm.PaneHeader</span>
 
                     <div class="pane-head-actions">
                         @if (Vm.ShowingEditorText)
@@ -339,27 +336,22 @@ else
                        in the app that does, and it has to be: a subtree cannot be retyped without
                        being read. The hierarchy beside it still shows secrets masked.
 
-                       The highlight layer sits BEHIND a transparent textarea holding the same string
-                       in the same font at the same metrics, so its <mark> backgrounds land exactly
-                       under the runs they mark. A textarea cannot colour part of its own content and
-                       an unfocused one paints no selection at all — which is why stepping through
-                       matches had to either steal the caret from the find box or show nothing. *@
+                       A code editor (CodeMirror) rather than a textarea, for the fold gutter: every
+                       object and array that spans more than one line collapses from the ▸/▾ beside
+                       it. The find marks are decorations inside the editor, so they need no layer
+                       kept in register behind it. *@
                     <div class="pane-stack">
-                        @if (Vm.HasMatches)
-                        {
-                            <div class="pane-highlights @(Vm.WordWrap ? "wrap" : "nowrap") @(Vm.IsEditorReadOnly ? "readonly" : "")"
-                                 @ref="_highlightLayer"
-                                 aria-hidden="true">@foreach (var run in HighlightRuns()) {<span class="@run.Class">@run.Text</span>}</div>
-                        }
-
-                        <textarea class="pane-text @(Vm.WordWrap ? "wrap" : "nowrap") @(Vm.HasMatches ? "over-highlights" : "")"
-                                  @ref="_paneInput"
-                                  readonly="@Vm.IsEditorReadOnly"
-                                  spellcheck="false"
-                                  value="@Vm.EditorText"
-                                  @onclick="SyncToCaret"
-                                  @onkeyup="OnPaneKeyUp"
-                                  @oninput="e => Vm.EditorText = e.Value?.ToString() ?? string.Empty"></textarea>
+                        <CodePane @ref="_pane"
+                                  Text="@Vm.EditorText"
+                                  TextChanged="t => Vm.EditorText = t"
+                                  NodeKey="@Vm.SelectedPath"
+                                  ReadOnly="@Vm.IsEditorReadOnly"
+                                  Wrap="@Vm.WordWrap"
+                                  Matches="@Vm.Matches"
+                                  MatchLength="@(Vm.FindOpen ? Vm.FindText.Length : 0)"
+                                  MatchIndex="@Vm.MatchIndex"
+                                  OnClick="SyncToCaret"
+                                  OnKeyUp="OnPaneKeyUp" />
                     </div>
 
                     <div class="pane-strip">
@@ -437,10 +429,8 @@ else
 
 
     private ElementReference _findInput;
-    private ElementReference _paneInput;
-    private ElementReference _highlightLayer;
+    private CodePane? _pane;
     private bool _findWasOpen;
-    private bool _tracking;
 
     protected override void ObserveAlso(JsonEditorVm? vm)
     {
@@ -461,22 +451,6 @@ else
         }
 
         _findWasOpen = Vm?.FindOpen ?? false;
-
-        // The layer only exists while there is something to highlight, so the scroll handler is
-        // re-attached whenever it comes back — and dropped from tracking when it goes, so a stale
-        // element reference is never written to.
-        var showing = Vm is { HasMatches: true };
-
-        if (showing)
-        {
-            await Js.InvokeVoidAsync("jsonInsight.trackScroll", _paneInput, _highlightLayer);
-        }
-        else if (_tracking)
-        {
-            await Js.InvokeVoidAsync("jsonInsight.trackScroll", _paneInput, null);
-        }
-
-        _tracking = showing;
     }
 
     /// <summary>
@@ -594,7 +568,7 @@ else
             return;
         }
 
-        await Js.InvokeVoidAsync("jsonInsight.reveal", _paneInput, hit, Vm.FindText.Length);
+        await Reveal(hit, Vm.FindText.Length);
     }
 
     /// <summary>
@@ -610,62 +584,24 @@ else
 
         if (Vm.MatchAt >= 0)
         {
-            await Js.InvokeVoidAsync("jsonInsight.reveal", _paneInput, Vm.MatchAt, Vm.FindText.Length);
+            await Reveal(Vm.MatchAt, Vm.FindText.Length);
         }
     }
 
     private void ReplaceAll() => Vm?.ReplaceAllInPane();
 
-    private async Task<int> CaretAsync() => await Js.InvokeAsync<int>("jsonInsight.caret", _paneInput);
-
-    // -------------------------------------------------------------- highlighting
-
-    /// <summary>One run of pane text: plain, or one of the matches.</summary>
-    private readonly record struct Run(string Text, string Class);
+    private async Task<int> CaretAsync() => _pane is null ? 0 : await _pane.CaretAsync();
 
     /// <summary>
-    /// The pane's text cut into runs — the gaps between matches, and the matches themselves — for the
-    /// layer that sits behind the textarea.
-    ///
-    /// <para>
-    /// The whole string is emitted, not just the matches: the layer only lines up with the text in
-    /// front of it if it holds the same characters, in the same font, wrapped the same way. The
-    /// current match gets its own class so it reads as the one Enter is on rather than as one of
-    /// twelve identical blocks.
-    /// </para>
+    /// Hands the text along with the range: Replace changes the text and then reveals the next match
+    /// in it, before this tab has re-rendered the pane with that text.
     /// </summary>
-    private IEnumerable<Run> HighlightRuns()
+    private async Task Reveal(int start, int length)
     {
-        if (Vm is null)
+        if (_pane is not null && Vm is not null)
         {
-            yield break;
+            await _pane.RevealAsync(start, length, Vm.EditorText);
         }
-
-        var text = Vm.EditorText;
-        var length = Vm.FindText.Length;
-        var at = 0;
-
-        for (var i = 0; i < Vm.Matches.Count; i++)
-        {
-            var start = Vm.Matches[i];
-            if (start < at || start + length > text.Length)
-            {
-                // The text moved under a stale list; the next render has the right one.
-                break;
-            }
-
-            if (start > at)
-            {
-                yield return new Run(text[at..start], "hl-gap");
-            }
-
-            yield return new Run(text.Substring(start, length), i == Vm.MatchIndex ? "hl hl-current" : "hl");
-            at = start + length;
-        }
-
-        // The trailing newline keeps the layer's scroll height equal to the textarea's: a textarea
-        // reserves a line for a final newline and a div does not, so without it the two drift apart
-        // by one line at the very bottom of a long document.
-        yield return new Run(text[at..] + "\n", "hl-gap");
     }
+
 }

@@ -32,4 +32,10 @@
     <ProjectReference Include="..\JsonInsight.Presentation\JsonInsight.Presentation.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The Tier editor's JSON pane: a code editor rather than a TextBox, for its fold margin and
+         line numbers. WPF-only; the web pane uses CodeMirror for the same job. -->
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+  </ItemGroup>
+
 </Project>

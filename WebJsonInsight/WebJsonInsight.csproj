@@ -16,6 +16,10 @@
          tokens, because they are configuring one set of projects rather than two.
          Must match VaultSettingsStore.UserSecretsId. -->
     <UserSecretsId>jsoninsight-9f3c1d20</UserSecretsId>
+
+    <!-- editor-src holds the CodeMirror source that builds wwwroot/js/editor.bundle.js. Its
+         node_modules is thousands of files the app neither compiles nor ships. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);editor-src\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

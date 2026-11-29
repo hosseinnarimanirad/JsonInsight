@@ -61,7 +61,7 @@ window.jsonInsight = {
             // while the caret is actually in the pane; everywhere else the webview keeps it. Undo of
             // the DOCUMENT is a button, deliberately - see JsonEditorVm.UndoText.
             if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
-                if (e.target && e.target.classList && e.target.classList.contains('pane-text')) {
+                if (e.target && e.target.closest && e.target.closest('.pane-code')) {
                     e.preventDefault();
                     dotNetRef.invokeMethodAsync('OnPaneUndo');
                 }

@@ -10,6 +10,9 @@ artifacts/
 *.binlog
 [Tt]est[Rr]esult*/
 
+## npm (WebJsonInsight/editor-src; the built bundle in wwwroot/js is committed)
+node_modules/
+
 ## NuGet
 *.nupkg
 *.snupkg

@@ -1,0 +1,151 @@
+@*
+    The Tier editor's JSON pane: a CodeMirror editor (wwwroot/js/editor.bundle.js, built from
+    editor-src/) with a fold gutter, line numbers and the find marks.
+
+    The element below is only a host. CodeMirror owns everything inside it, and Blazor never renders
+    a child there, so the two never fight over the same nodes. What Blazor knows (the text, read-only,
+    wrapping, the matches) is pushed into the editor after each render, and only when it changed;
+    what the user types comes back through OnEditorInput.
+
+    Its own component because the pane is rebuilt whenever the tab switches between the editor and a
+    diff: each new host gets a new editor, and DisposeAsync takes the old one down.
+*@
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+
+<div class="pane-code" @ref="_host" @onclick="OnClick" @onkeyup="OnKeyUp"></div>
+
+@code {
+    /// <summary>The pane's text. Changes made by typing come back through <see cref="TextChanged"/>.</summary>
+    [Parameter] public string Text { get; set; } = string.Empty;
+
+    [Parameter] public EventCallback<string> TextChanged { get; set; }
+
+    /// <summary>Which node the text belongs to, so a new node opens unfolded at the top.</summary>
+    [Parameter] public string? NodeKey { get; set; }
+
+    [Parameter] public bool ReadOnly { get; set; }
+
+    [Parameter] public bool Wrap { get; set; }
+
+    [Parameter] public IReadOnlyList<int> Matches { get; set; } = [];
+
+    [Parameter] public int MatchLength { get; set; }
+
+    [Parameter] public int MatchIndex { get; set; } = -1;
+
+    [Parameter] public EventCallback<MouseEventArgs> OnClick { get; set; }
+
+    [Parameter] public EventCallback<KeyboardEventArgs> OnKeyUp { get; set; }
+
+    private ElementReference _host;
+    private DotNetObjectReference<CodePane>? _self;
+    private bool _created;
+
+    // What the editor was last told, so a render that changed none of it sends nothing.
+    private string? _sentText;
+    private string? _sentNode;
+    private bool _sentReadOnly;
+    private bool _sentWrap;
+    private string? _sentMatches;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await Js.InvokeVoidAsync("jsonInsightEditor.create", _host, _self, Text, ReadOnly, Wrap);
+            _created = true;
+            _sentText = Text;
+            _sentNode = NodeKey;
+            _sentReadOnly = ReadOnly;
+            _sentWrap = Wrap;
+        }
+
+        if (!_created)
+        {
+            return;
+        }
+
+        var newNode = !string.Equals(_sentNode, NodeKey, StringComparison.Ordinal);
+        if (newNode || !string.Equals(_sentText, Text, StringComparison.Ordinal))
+        {
+            _sentText = Text;
+            _sentNode = NodeKey;
+            await Js.InvokeVoidAsync("jsonInsightEditor.setText", _host, Text, newNode);
+        }
+
+        if (_sentReadOnly != ReadOnly)
+        {
+            _sentReadOnly = ReadOnly;
+            await Js.InvokeVoidAsync("jsonInsightEditor.setReadOnly", _host, ReadOnly);
+        }
+
+        if (_sentWrap != Wrap)
+        {
+            _sentWrap = Wrap;
+            await Js.InvokeVoidAsync("jsonInsightEditor.setWrap", _host, Wrap);
+        }
+
+        // After the text, so the marks are laid over the text they were found in.
+        var matches = $"{MatchLength}|{MatchIndex}|{string.Join(',', Matches)}";
+        if (!string.Equals(_sentMatches, matches, StringComparison.Ordinal))
+        {
+            _sentMatches = matches;
+            await Js.InvokeVoidAsync("jsonInsightEditor.setMatches", _host, Matches, MatchLength, MatchIndex);
+        }
+    }
+
+    /// <summary>Typing, from the editor. Recorded as already sent, so it is not pushed straight back.</summary>
+    [JSInvokable]
+    public Task OnEditorInput(string text)
+    {
+        _sentText = text;
+        return TextChanged.InvokeAsync(text);
+    }
+
+    /// <summary>
+    /// Selects a range of <paramref name="text"/> and scrolls it into view without taking focus. The
+    /// text comes with it because a replace changes the text and reveals in the new one straight
+    /// away, before the next render has handed it over; it is set first when the editor lacks it.
+    /// </summary>
+    public async Task RevealAsync(int start, int length, string text)
+    {
+        if (!_created)
+        {
+            return;
+        }
+
+        if (!string.Equals(_sentText, text, StringComparison.Ordinal))
+        {
+            _sentText = text;
+            await Js.InvokeVoidAsync("jsonInsightEditor.setText", _host, text, false);
+        }
+
+        await Js.InvokeVoidAsync("jsonInsightEditor.reveal", _host, start, length);
+    }
+
+    /// <summary>Where the caret is, for find's idea of "here".</summary>
+    public async Task<int> CaretAsync() =>
+        _created ? await Js.InvokeAsync<int>("jsonInsightEditor.caret", _host) : 0;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_created)
+        {
+            try
+            {
+                await Js.InvokeVoidAsync("jsonInsightEditor.destroy", _host);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The window is closing; there is no page left to clean up.
+            }
+            catch (TaskCanceledException)
+            {
+            }
+        }
+
+        _self?.Dispose();
+    }
+}

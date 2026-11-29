@@ -441,16 +441,15 @@ public sealed class RenderTests : TestContext
     }
 
     /// <summary>
-    /// Every match is highlighted and the current one is marked apart from the rest.
+    /// Every match is handed to the editor and the current one is marked apart from the rest.
     ///
     /// <para>
-    /// A textarea cannot colour part of its own content and an unfocused one paints no selection at
-    /// all, so stepping through matches could either steal the caret from the find box or show
-    /// nothing. The layer behind it is what makes both unnecessary.
+    /// The marks are CodeMirror decorations drawn inside the editor, so what this can check is the
+    /// call that hands them over: every match start, the length, and which one Enter is on.
     /// </para>
     /// </summary>
     [Fact]
-    public void Every_match_is_highlighted_and_the_current_one_stands_out()
+    public void Every_match_is_handed_to_the_editor_and_the_current_one_stands_out()
     {
         var main = Seeded();
         var editor = main.JsonEditor!;
@@ -458,42 +457,56 @@ public sealed class RenderTests : TestContext
         editor.FindOpen = true;
 
         var page = RenderComponent<TierEditorTab>(p => p.Add(c => c.Vm, editor));
-        Assert.Empty(page.FindAll(".pane-highlights"));
 
         editor.EditorText = """{ "a": 1, "b": 1, "c": 1 }""";
         editor.FindText = "1";
         page.Render();
 
-        Assert.Single(page.FindAll(".pane-highlights"));
-        Assert.Equal(3, page.FindAll(".pane-highlights .hl").Count);
+        var sent = LastMatches();
+        Assert.Equal(3, ((IEnumerable<int>)sent.Arguments[1]!).Count());
+        Assert.Equal(1, sent.Arguments[2]);
 
         // Nothing stepped to yet, so none of them is the current one.
-        Assert.Empty(page.FindAll(".hl-current"));
+        Assert.Equal(-1, sent.Arguments[3]);
 
         editor.StepMatch(forward: true);
         page.Render();
-        Assert.Single(page.FindAll(".hl-current"));
+        Assert.Equal(0, LastMatches().Arguments[3]);
     }
 
-    /// <summary>
-    /// The layer holds the whole string, not only the matches — it lines up with the text in front of
-    /// it only if it holds the same characters. A layer of just the hits would put the first mark at
-    /// the top-left corner of the pane.
-    /// </summary>
+    /// <summary>The editor is built inside its host and holds exactly the pane's text.</summary>
     [Fact]
-    public void The_highlight_layer_reproduces_the_whole_pane()
+    public void The_editor_is_handed_the_whole_pane()
     {
         var main = Seeded();
         var editor = main.JsonEditor!;
         editor.SelectedNode = editor.Nodes.First(n => n.Path == "PaymentSettings:Hub");
-        editor.FindOpen = true;
-        editor.EditorText = """{ "a": 1, "b": 2 }""";
-        editor.FindText = "1";
 
         var page = RenderComponent<TierEditorTab>(p => p.Add(c => c.Vm, editor));
 
-        Assert.Equal(editor.EditorText, page.Find(".pane-highlights").TextContent.TrimEnd('\n'));
+        Assert.Single(page.FindAll(".pane-code"));
+        Assert.Empty(page.FindAll("textarea"));
+
+        var created = JSInterop.Invocations.Single(i => i.Identifier == "jsonInsightEditor.create");
+        Assert.Equal(editor.EditorText, created.Arguments[2]);
     }
+
+    /// <summary>The selected node's path sits at the foot of the tree, not in the pane header.</summary>
+    [Fact]
+    public void The_path_is_under_the_tree()
+    {
+        var main = Seeded();
+        var editor = main.JsonEditor!;
+        editor.SelectedNode = editor.Nodes.First(n => n.Path == "PaymentSettings:Hub");
+
+        var page = RenderComponent<TierEditorTab>(p => p.Add(c => c.Vm, editor));
+
+        Assert.Contains("PaymentSettings:Hub", page.Find(".editor-tree .tree-path").TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("PaymentSettings:Hub", page.Find(".pane-head").TextContent, StringComparison.Ordinal);
+    }
+
+    private JSRuntimeInvocation LastMatches() =>
+        JSInterop.Invocations.Last(i => i.Identifier == "jsonInsightEditor.setMatches");
 
     private static AngleSharp.Dom.IElement FindSwitch(IRenderedComponent<TierEditorTab> page) =>
         page.FindAll(".editor-toolbar .switch")

@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:JsonInsight.ViewModels;assembly=JsonInsight.Presentation"
              xmlns:views="clr-namespace:JsonInsight.Views"
+             xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit"
              d:DataContext="{d:DesignInstance Type=vm:JsonEditorVm}"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -306,6 +307,26 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- The selected node's path, under the tree it was picked from: the name of
+                         what Update node replaces, as the All tiers strip shows it. Its own line,
+                         so a deep path has the column's whole width. Click the path, or the icon,
+                         to copy it - the path, never the value. -->
+                    <Border DockPanel.Dock="Bottom" Padding="10,7"
+                            Background="{DynamicResource Brush.SurfaceAlt}"
+                            BorderBrush="{DynamicResource Brush.BorderSubtle}" BorderThickness="0,1,0,0">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Left" Style="{StaticResource Button.Icon}" Content="&#xE8C8;" FontSize="11"
+                                    Command="{Binding CopySelectedPathCommand}" Margin="0,0,4,0"
+                                    Visibility="{Binding SelectedPath, Converter={StaticResource NotEmptyVis}}"
+                                    ToolTip="Copy this path to the clipboard" />
+                            <TextBlock Text="{Binding PathLabel}" Style="{StaticResource Text.Mono}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Cursor="Hand"
+                                       MouseLeftButtonUp="OnPathClick"
+                                       ToolTip="{Binding PathLabel}" />
+                        </DockPanel>
+                    </Border>
+
                     <ListBox x:Name="Tree" Style="{StaticResource EntryList}"
                              ItemsSource="{Binding Nodes}"
                              SelectedItem="{Binding SelectedNode, Mode=TwoWay}">
@@ -525,29 +546,13 @@
                                 </Button>
                             </StackPanel>
 
-                            <!-- Names the comparison's scope while it is on: a node-scoped diff that
-                                 does not say which node it is showing is indistinguishable from a
-                                 stale one left over from the last selection. -->
+                            <!-- Says what the pane holds: the selected node to replace wholesale, or
+                             the comparison's scope while one is on - a node-scoped diff that does not
+                             say which node it is showing is indistinguishable from a stale one. The
+                             selected node's path itself is at the foot of the hierarchy. -->
                             <TextBlock Text="{Binding PaneHeader}" VerticalAlignment="Center"
                                        Style="{StaticResource Text.SectionLabel}"
-                                       TextTrimming="CharacterEllipsis"
-                                       Visibility="{Binding ShowingEditorText, Converter={StaticResource BoolVis}, ConverterParameter=invert}" />
-
-                            <!-- While the pane holds the editable JSON, the header is the node's path,
-                                 as the All tiers strip shows it: the name of what Update node replaces.
-                                 Click the path, or the icon, to copy it - the path, never the value. -->
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                                        Visibility="{Binding ShowingEditorText, Converter={StaticResource BoolVis}}">
-                                <Button Style="{StaticResource Button.Icon}" Content="&#xE8C8;" FontSize="11"
-                                        Command="{Binding CopySelectedPathCommand}" Margin="0,0,4,0"
-                                        Visibility="{Binding SelectedPath, Converter={StaticResource NotEmptyVis}}"
-                                        ToolTip="Copy this path to the clipboard" />
-                                <TextBlock Text="{Binding PathLabel}" Style="{StaticResource Text.Mono}"
-                                           FontWeight="SemiBold" VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" Cursor="Hand"
-                                           MouseLeftButtonUp="OnPathClick"
-                                           ToolTip="Click to copy this path. The pane holds this node's whole subtree; Update node replaces it with whatever is there - not a patch, so keys it does not mention are gone." />
-                            </StackPanel>
+                                       TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                     </Border>
 
@@ -713,51 +718,30 @@
                     </Border>
 
                     <Grid>
-                        <!-- The find marks, behind the text rather than over it.
+                        <!-- A code editor rather than a TextBox, for the fold margin: every object
+                             and array that spans more than one line can be collapsed from the
+                             gutter. Line numbers come with it. The find marks are drawn by
+                             FindMatchRenderer inside the editor's own text view, under the glyphs.
 
-                             A TextBox cannot colour part of its own content, so the marks are a
-                             second element in this cell holding nothing but backgrounds, with the
-                             editor transparent on top of it. The surface brush moves here for the
-                             same reason - the editor no longer paints one - and the radius matches
-                             the one the field's own template draws, so the corners still line up.
-
-                             This layer must stay first: siblings paint in order, and the whole point
-                             is that the glyphs are drawn over the marks. It is also why the marks
-                             are an ordinary child rather than an adorner, which would render above
-                             the text and would not survive switching away from this tab. -->
-                        <Border CornerRadius="7" Background="{DynamicResource Brush.Surface}"
-                                Visibility="{Binding ShowingEditorText, Converter={StaticResource BoolVis}}">
-                            <views:FindHighlightLayer x:Name="Highlights" Editor="{Binding ElementName=Editor}" />
-                        </Border>
-
-                        <!-- Wraps by default rather than scrolling sideways: these values include
+                             Wraps by default rather than scrolling sideways: these values include
                              tokens and PEM blocks hundreds of characters long, and reading one of
-                             those a screen-width at a time is not reading it. The toggle is for the
-                             opposite need - seeing the indentation of a deep structure without every
-                             long value folding the shape out of it. Set through the style rather
-                             than as attributes, because a local value would win over the trigger. -->
-                        <TextBox x:Name="Editor"
+                             those a screen-width at a time is not reading it. The text itself is
+                             synced with the view model in the code-behind: AvalonEdit's Text is not
+                             a dependency property, so it cannot be bound. -->
+                        <avalonEdit:TextEditor x:Name="Editor"
                                  Visibility="{Binding ShowingEditorText, Converter={StaticResource BoolVis}}"
-                                 Text="{Binding EditorText, UpdateSourceTrigger=PropertyChanged, Delay=250}"
                                  IsReadOnly="{Binding IsEditorReadOnly}"
-                                 Background="Transparent"
+                                 WordWrap="{Binding WordWrap}"
+                                 ShowLineNumbers="True"
+                                 FontFamily="{StaticResource Font.Mono}"
+                                 FontSize="{StaticResource Size.Mono}"
+                                 Background="{DynamicResource Brush.Surface}"
+                                 Foreground="{DynamicResource Brush.Text}"
+                                 LineNumbersForeground="{DynamicResource Brush.TextTertiary}"
                                  PreviewMouseLeftButtonUp="OnEditorClicked"
-                                 AcceptsReturn="True" AcceptsTab="True"
-                                 VerticalContentAlignment="Stretch" Padding="10"
-                                 VerticalScrollBarVisibility="Auto">
-                            <TextBox.Style>
-                                <Style TargetType="TextBox" BasedOn="{StaticResource TextBox.Mono}">
-                                    <Setter Property="TextWrapping" Value="Wrap" />
-                                    <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding WordWrap}" Value="False">
-                                            <Setter Property="TextWrapping" Value="NoWrap" />
-                                            <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBox.Style>
-                        </TextBox>
+                                 Padding="6,8,10,8"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 VerticalScrollBarVisibility="Auto" />
 
                         <!-- Both sides, so a removed line has somewhere to appear and a changed one
                              shows what it changed from. DiffRow.Edit rather than DiffRow: this is a

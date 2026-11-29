@@ -59,6 +59,16 @@ public sealed class RepositoryHygieneTests
         ".git", ".vs", "bin", "obj", "node_modules", "snapshots", "packages",
     ];
 
+    /// <summary>
+    /// Generated files the credential check cannot judge, by exact path so nothing else slips in
+    /// beside them: the lock file of the Tier editor's CodeMirror source, and the bundle built from it.
+    /// </summary>
+    private static readonly string[] GeneratedFiles =
+    [
+        "WebJsonInsight/editor-src/package-lock.json",
+        "WebJsonInsight/wwwroot/js/editor.bundle.js",
+    ];
+
     private static readonly string[] ScannedExtensions =
     [
         ".cs", ".json", ".xaml", ".razor", ".md", ".txt", ".csproj", ".sln", ".slnx",
@@ -112,6 +122,14 @@ public sealed class RepositoryHygieneTests
 
             // This file's own pattern, and nothing else, is allowed to look like one.
             if (Path.GetFileName(file) == "RepositoryHygieneTests.cs")
+            {
+                continue;
+            }
+
+            // Machine-written files whose normal content is long base64-like runs: npm's sha512
+            // integrity hashes, and minified code. Only this check skips them; the deployment-name
+            // check above still reads both.
+            if (GeneratedFiles.Contains(Relative(file).Replace('\\', '/'), StringComparer.OrdinalIgnoreCase))
             {
                 continue;
             }

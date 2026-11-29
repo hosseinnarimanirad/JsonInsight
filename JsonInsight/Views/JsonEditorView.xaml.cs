@@ -2,6 +2,9 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
+using ICSharpCode.AvalonEdit.Folding;
+using ICSharpCode.AvalonEdit.Rendering;
 using JsonInsight.Editing;
 using JsonInsight.ViewModels;
 
@@ -12,6 +15,8 @@ public partial class JsonEditorView : UserControl
     public JsonEditorView()
     {
         InitializeComponent();
+
+        SetUpEditor();
 
         // Double-click expands or collapses, matching the Tiers grid. Single-click stays selection,
         // because selecting is what loads the node into the editor and it must not also move the tree.
@@ -64,7 +69,127 @@ public partial class JsonEditorView : UserControl
             ScrollTo(restored);
         }
 
+        PullText();
         RefreshHighlights();
+    }
+
+    // ------------------------------------------------------------------ the code editor
+
+    /// <summary>Folds every multi-line object and array; refreshed as the text changes.</summary>
+    private FoldingManager _foldings = null!;
+
+    private FindMatchRenderer _matches = null!;
+
+    /// <summary>
+    /// Typing reaches the view model a quarter second after the last key, as the TextBox binding's
+    /// <c>Delay=250</c> used to: every change re-parses the pane, and doing that per keystroke on a
+    /// 28 KB document is felt. Anything that reads the view model's text first calls
+    /// <see cref="PushText"/>, so nothing ever acts on a stale copy.
+    /// </summary>
+    private readonly DispatcherTimer _typing = new() { Interval = TimeSpan.FromMilliseconds(250) };
+
+    /// <summary>True while the text is being written from the view model, so that write is not echoed back.</summary>
+    private bool _pulling;
+
+    /// <summary>Which node's text the editor holds, so a new node can be told from an edit of the same one.</summary>
+    private string? _shownPath;
+
+    private void SetUpEditor()
+    {
+        _foldings = FoldingManager.Install(Editor.TextArea);
+        _matches = new FindMatchRenderer(this);
+        Editor.TextArea.TextView.BackgroundRenderers.Add(_matches);
+
+        // The pane's undo is the view model's (see the Ctrl+Z handling in OnPaneKeyDown), so the
+        // editor keeps none of its own: two stacks over one text would each undo the other's work.
+        Editor.Document.UndoStack.SizeLimit = 0;
+
+        Editor.Options.EnableHyperlinks = false;
+        Editor.Options.EnableEmailHyperlinks = false;
+        Editor.Options.ConvertTabsToSpaces = true;
+        Editor.Options.IndentationSize = 2;
+
+        // Theme brushes, by reference so a theme switch repaints them. The fold-margin ones inherit,
+        // so setting them on the editor reaches the margin inside it.
+        Editor.SetResourceReference(FoldingMargin.FoldingMarkerBrushProperty, "Brush.TextTertiary");
+        Editor.SetResourceReference(FoldingMargin.FoldingMarkerBackgroundBrushProperty, "Brush.Surface");
+        Editor.SetResourceReference(FoldingMargin.SelectedFoldingMarkerBrushProperty, "Brush.Text");
+        Editor.SetResourceReference(FoldingMargin.SelectedFoldingMarkerBackgroundBrushProperty, "Brush.Hover");
+        Editor.TextArea.SetResourceReference(ICSharpCode.AvalonEdit.Editing.TextArea.SelectionBrushProperty, "Brush.Selected");
+        Editor.TextArea.SelectionForeground = null;
+        Editor.TextArea.SelectionBorder = null;
+
+        Editor.TextChanged += (_, _) =>
+        {
+            if (_pulling)
+            {
+                return;
+            }
+
+            _typing.Stop();
+            _typing.Start();
+        };
+
+        _typing.Tick += (_, _) =>
+        {
+            PushText();
+            JsonFoldingStrategy.Update(_foldings, Editor.Document);
+        };
+    }
+
+    /// <summary>Hands what is typed to the view model now, rather than when the typing pause ends.</summary>
+    private void PushText()
+    {
+        _typing.Stop();
+
+        if (Vm is { } vm && !string.Equals(vm.EditorText, Editor.Text, StringComparison.Ordinal))
+        {
+            vm.EditorText = Editor.Text;
+        }
+    }
+
+    /// <summary>
+    /// Shows the view model's text: a new node selected, a replace, an undo. A different node opens
+    /// with every section unfolded and the caret at the top; a change to the same node's text keeps
+    /// whatever is folded where it still can, and keeps the caret where it was.
+    /// </summary>
+    private void PullText()
+    {
+        var text = Vm?.EditorText ?? string.Empty;
+        var path = Vm?.SelectedPath;
+        var newNode = !string.Equals(_shownPath, path, StringComparison.Ordinal);
+        _shownPath = path;
+
+        if (string.Equals(text, Editor.Text, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _typing.Stop();
+        var caret = Editor.CaretOffset;
+
+        _pulling = true;
+        try
+        {
+            Editor.Document.Text = text;
+        }
+        finally
+        {
+            _pulling = false;
+        }
+
+        if (newNode)
+        {
+            _foldings.Clear();
+            Editor.CaretOffset = 0;
+            Editor.ScrollToHome();
+        }
+        else
+        {
+            Editor.CaretOffset = Math.Min(caret, text.Length);
+        }
+
+        JsonFoldingStrategy.Update(_foldings, Editor.Document);
     }
 
     /// <summary>
@@ -118,6 +243,11 @@ public partial class JsonEditorView : UserControl
 
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(JsonEditorVm.EditorText))
+        {
+            PullText();
+        }
+
         if (e.PropertyName is nameof(JsonEditorVm.Matches) or nameof(JsonEditorVm.MatchIndex))
         {
             RefreshHighlights();
@@ -181,17 +311,14 @@ public partial class JsonEditorView : UserControl
         var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
 
         // Ctrl+Z takes back what was typed into the pane, and only while the pane has the caret: the
-        // find and replace boxes are ordinary text boxes and keep their own undo. Handled here rather
-        // than left to the TextBox because its native stack is flattened every time the view model
-        // writes the text — which Replace, Replace all and a scalar committing as you type all do.
-        if (control && !shift && e.Key == Key.Z && Editor.IsKeyboardFocused)
+        // find and replace boxes are ordinary text boxes and keep their own undo. The view model's
+        // stack rather than the editor's, because the view model writes the text too (Replace,
+        // Replace all and a scalar committing as you type all do) and the editor keeps none.
+        if (control && !shift && e.Key == Key.Z && Editor.TextArea.IsKeyboardFocusWithin)
         {
-            if (Vm?.UndoText() == true)
-            {
-                Editor.CaretIndex = Math.Min(Editor.CaretIndex, Editor.Text.Length);
-                e.Handled = true;
-            }
-
+            PushText();
+            Vm?.UndoText();
+            e.Handled = true;
             return;
         }
 
@@ -234,7 +361,11 @@ public partial class JsonEditorView : UserControl
         }
 
         Dispatcher.BeginInvoke(
-            () => vm.SyncMatchToCaret(Editor.CaretIndex),
+            () =>
+            {
+                PushText();
+                vm.SyncMatchToCaret(Editor.CaretOffset);
+            },
             System.Windows.Threading.DispatcherPriority.Input);
     }
 
@@ -317,6 +448,7 @@ public partial class JsonEditorView : UserControl
             return;
         }
 
+        PushText();
         var hit = vm.StepMatch(forward);
         if (hit < 0)
         {
@@ -338,6 +470,7 @@ public partial class JsonEditorView : UserControl
             return;
         }
 
+        PushText();
         var caret = vm.ReplaceCurrent();
         if (caret < 0)
         {
@@ -370,6 +503,7 @@ public partial class JsonEditorView : UserControl
             return;
         }
 
+        PushText();
         var caret = Editor.SelectionStart;
 
         vm.ReplaceAllInPane();
@@ -389,8 +523,19 @@ public partial class JsonEditorView : UserControl
     /// </summary>
     private void Reveal(int at, int length)
     {
+        if (at < 0 || at + length > Editor.Document.TextLength)
+        {
+            return;
+        }
+
+        // A match inside a collapsed section has nowhere to be drawn, so its sections open first.
+        foreach (var folding in _foldings.GetFoldingsContaining(at))
+        {
+            folding.IsFolded = false;
+        }
+
         Editor.Select(at, length);
-        Editor.ScrollToLine(Math.Max(0, Editor.GetLineIndexFromCharacterIndex(at) - 2));
+        Editor.ScrollTo(Editor.Document.GetLineByOffset(at).LineNumber, 1);
     }
 
     // ------------------------------------------------------------------ highlighting
@@ -399,18 +544,22 @@ public partial class JsonEditorView : UserControl
     /// Hands the layer the current match list.
     ///
     /// <para>
-    /// The layer is declared in the XAML beside the editor, so there is nothing to attach and nothing
-    /// to retry. This used to create an adorner on first use and guard on a null field — which meant
-    /// that once the adorner layer had dropped it, on the first switch away from this tab, the guard
-    /// saw a non-null field and never put it back.
+    /// The renderer is installed once, inside the editor's text view, so there is nothing to attach
+    /// and nothing to retry; this only hands it the list and asks for a repaint.
     /// </para>
     /// </summary>
     private void RefreshHighlights()
     {
         if (Vm is { } vm)
         {
-            Highlights.Show(vm.Matches, vm.FindText.Length, vm.MatchIndex);
+            _matches.Show(vm.Matches, vm.FindText.Length, vm.MatchIndex);
         }
+        else
+        {
+            _matches.Show([], 0, -1);
+        }
+
+        Editor.TextArea.TextView.InvalidateLayer(KnownLayer.Background);
     }
 }
 
