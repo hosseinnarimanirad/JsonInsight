@@ -609,4 +609,30 @@ public sealed class DocumentEditorTests(SampleFiles files)
         Assert.NotNull(blocked);
         Assert.Contains("read-only", blocked, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// A key that held JSON null when the document was opened is a key that was there. Reverting an
+    /// edit to it used to read "was null" as "was absent" and delete the key — so the next push
+    /// removed a setting nobody had asked to remove.
+    /// </summary>
+    [Fact]
+    public void Reverting_a_key_that_was_null_puts_null_back_rather_than_removing_it()
+    {
+        var editor = new DocumentEditor(files.AsTier("dev", 1, """{"S":{"K":null,"Z":1}}"""));
+
+        editor.Replace("S:K", "5");
+        editor.RevertNode("S:K");
+
+        Assert.True(editor.Holds("S:K"));
+        Assert.False(editor.IsModified);
+
+        // And restoring a removed one brings it back as null.
+        editor.Remove("S:K");
+        Assert.True(editor.IsRemovedSinceOpened("S:K"));
+
+        editor.RevertNode("S:K");
+
+        Assert.True(editor.Holds("S:K"));
+        Assert.False(editor.IsModified);
+    }
 }

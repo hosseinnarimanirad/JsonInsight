@@ -65,6 +65,15 @@ public static class Program
         // picker needs the window it will be modal to.
         PhotinoPlatform.Register(app.MainWindow);
 
+        // Asks before closing over unsaved edits, as the WPF window does: they are held in memory and
+        // nowhere else, so this is the last point at which they can still be pushed. Returning true
+        // is what keeps the window open.
+        app.MainWindow.RegisterWindowClosingHandler((_, _) =>
+            app.Services.GetRequiredService<MainVm>().CloseWarning is { } warning &&
+            app.MainWindow.ShowMessage("Unsaved changes", warning,
+                Photino.NET.PhotinoDialogButtons.YesNo, Photino.NET.PhotinoDialogIcon.Warning)
+            != Photino.NET.PhotinoDialogResult.Yes);
+
         // A webview that dies takes the window's contents with it and leaves an empty frame, which
         // reads as a hang. Say what happened instead.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>

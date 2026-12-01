@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using JsonInsight.Classify;
+using JsonInsight.Diff;
 using JsonInsight.Model;
 
 namespace JsonInsight.Loading;
@@ -109,7 +110,10 @@ public sealed class Flattener
 
                 foreach (var (key, child) in obj)
                 {
-                    Walk(child, Join(path, key), Join(configurationKey, key), tierId, leaves, warnings, undeclared);
+                    // The path is escaped and the configuration key is not: the path has to split
+                    // back into the keys it was built from, while the configuration key is the name
+                    // the .NET binder sees, where a colon in a key really is a level.
+                    Walk(child, ConfigPath.Child(path, key), Join(configurationKey, key), tierId, leaves, warnings, undeclared);
                 }
 
                 return;
@@ -176,7 +180,7 @@ public sealed class Flattener
                     {
                         var item = (JsonObject)element!;
                         var id = item[field]!.GetValue<string>();
-                        Walk(element, $"{path}[{field}={id}]", Join(configurationKey, index.ToString()), tierId, leaves, warnings, undeclared);
+                        Walk(element, ConfigPath.Element(path, field, id), Join(configurationKey, index.ToString()), tierId, leaves, warnings, undeclared);
                         index++;
                     }
 

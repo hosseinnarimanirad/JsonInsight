@@ -26,8 +26,13 @@ public sealed class SourceProject
     public List<string> ActiveSources { get; set; } = [];
 
     /// <summary>Keyed by environment id — see <see cref="SourceEnvironment"/> for the fixed list.</summary>
-    public Dictionary<string, VaultConnection> Connections { get; set; } =
-        new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, VaultConnection> Connections
+    {
+        get => _connections;
+        set => _connections = IgnoringCase.Of(value);
+    }
+
+    private Dictionary<string, VaultConnection> _connections = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// When this project was last opened, which is the order the recents list is in. Null for one that

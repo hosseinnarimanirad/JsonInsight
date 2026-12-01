@@ -162,25 +162,48 @@ public static class JsonNavigator
                    $"'{path}' is not an object in the destination.");
     }
 
+    /// <summary>
+    /// Reads one path segment: the key it names, and the array element it selects if it selects one.
+    ///
+    /// <para>
+    /// What comes back is the real name and the real identity value — unescaped, ready to be looked
+    /// up in the JSON. See <see cref="ConfigPath"/> for why a segment is escaped at all. A bracket
+    /// that is part of a key's own name is escaped there, so it is never mistaken here for the
+    /// start of an element.
+    /// </para>
+    /// </summary>
     public static (string Name, string? IdentityField, string? IdentityValue, int? Index) ParseSegment(string segment)
     {
-        var open = segment.IndexOf('[');
-        if (open < 0 || !segment.EndsWith(']'))
+        var open = ConfigPath.IndexOfUnescaped(segment, '[');
+        if (open < 0 || !segment.EndsWith(']') || ConfigPath.IsEscaped(segment, segment.Length - 1))
         {
-            return (segment, null, null, null);
+            return (ConfigPath.Unescape(segment), null, null, null);
         }
 
-        var name = segment[..open];
+        var name = ConfigPath.Unescape(segment[..open]);
         var inner = segment[(open + 1)..^1];
 
         var equals = inner.IndexOf('=');
         if (equals > 0)
         {
-            return (name, inner[..equals], inner[(equals + 1)..], null);
+            return (name, inner[..equals], ConfigPath.Unescape(inner[(equals + 1)..]), null);
         }
 
         return int.TryParse(inner, out var index)
             ? (name, null, null, index)
-            : (segment, null, null, null);
+            : (ConfigPath.Unescape(segment), null, null, null);
+    }
+
+    /// <summary>
+    /// The object key a path ends in — the name to look up or assign on the parent object. Not
+    /// <see cref="ConfigPath.Last"/>, which is the segment as written, escapes and all.
+    /// </summary>
+    public static string KeyOf(string path) => ParseSegment(ConfigPath.Last(path)).Name;
+
+    /// <summary>Whether a path ends in an array element — <c>[3]</c> or <c>[Name=Seq]</c> — rather than a key.</summary>
+    public static bool EndsInElement(string path)
+    {
+        var (_, identityField, _, index) = ParseSegment(ConfigPath.Last(path));
+        return identityField is not null || index is not null;
     }
 }

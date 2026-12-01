@@ -207,6 +207,32 @@ public sealed class LocalFileSourceProvider : ISourceProvider
         var path = plan.SecretPath;
         var notes = new List<string>();
 
+        // The plan was built when the diff was shown, and the typed confirmation comes after that —
+        // as long after as somebody takes to read it. A Vault write carries the version it was
+        // checked against, so a secret that moved in that gap is refused by Vault; a file has no such
+        // thing, so the same question is asked here, of the file, immediately before it is replaced.
+        // Without it, whatever another editor or a `git pull` wrote in between was overwritten and
+        // reported as a success, with only the backup to say it had ever been there.
+        string current;
+        try
+        {
+            current = OrdinalJsonWriter.SerializeToText(
+                OrdinalJsonWriter.Parse(OrdinalJsonWriter.DecodeUtf8(File.ReadAllBytes(path))));
+        }
+        catch (Exception ex)
+        {
+            return new PushResult(false, null,
+                $"Could not read {path} to check it had not changed: {ex.Message} Nothing was written.", notes);
+        }
+
+        if (!string.Equals(current, plan.LiveText, StringComparison.Ordinal))
+        {
+            return new PushResult(false, null,
+                $"Nothing was written. {path} changed on disk after this was checked, so what was " +
+                "confirmed is no longer what would be replaced. Check the file again and confirm against " +
+                "what it holds now.", notes);
+        }
+
         string backupPath;
         try
         {

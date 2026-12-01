@@ -10,6 +10,23 @@ public partial class MainWindow : Window
 {
     private readonly MainVm _vm = new();
 
+    /// <summary>
+    /// Asks before closing over unsaved edits. They are held in memory and nowhere else, so this is
+    /// the last point at which they can still be pushed. No is the default button: the answer that
+    /// loses work should take a deliberate press.
+    /// </summary>
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_vm.CloseWarning is { } warning &&
+            MessageBox.Show(this, warning, "Unsaved changes", MessageBoxButton.YesNo,
+                MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+        }
+
+        base.OnClosing(e);
+    }
+
     public MainWindow()
     {
         InitializeComponent();

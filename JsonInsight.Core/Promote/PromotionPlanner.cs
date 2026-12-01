@@ -75,9 +75,9 @@ public static class PromotionPlanner
         foreach (var leaf in plan.Included)
         {
             var parentPath = ConfigPath.Parent(leaf.Path);
-            var key = ConfigPath.Last(leaf.Path);
+            var key = JsonNavigator.KeyOf(leaf.Path);
 
-            if (key.Contains('['))
+            if (JsonNavigator.EndsInElement(leaf.Path))
             {
                 throw new InvalidOperationException(
                     $"'{leaf.Path}' names an array element. Promote inserts object keys only.");

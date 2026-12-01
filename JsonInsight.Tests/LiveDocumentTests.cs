@@ -525,6 +525,25 @@ public sealed class LiveDocumentTests
         Assert.Equal("array, 3 item(s)", section.TheirsDisplay);
     }
 
+    /// <summary>
+    /// Closing the window is the one act that loses an edit for good, so both hosts ask first — and
+    /// only when there is something to lose.
+    /// </summary>
+    [Fact]
+    public void Closing_asks_only_while_something_is_unsaved_and_names_the_tiers()
+    {
+        var main = Seeded();
+        Assert.Null(main.CloseWarning);
+
+        EditDev(main, "42");
+
+        Assert.Contains("dev has changes", main.CloseWarning!, StringComparison.Ordinal);
+        Assert.Contains("Close anyway?", main.CloseWarning!, StringComparison.Ordinal);
+
+        new ChangesVm(main, checksOnOpen: false).DiscardTierCommand.Execute(null);
+        Assert.Null(main.CloseWarning);
+    }
+
     /// <summary>The top bar's push button is off until something is actually unsaved.</summary>
     [Fact]
     public void The_push_button_turns_on_only_once_something_is_unsaved()

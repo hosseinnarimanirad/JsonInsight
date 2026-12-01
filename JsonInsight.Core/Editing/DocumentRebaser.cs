@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using JsonInsight.Diff;
 using JsonInsight.Promote;
 
 namespace JsonInsight.Editing;
@@ -174,7 +175,7 @@ public static class DocumentRebaser
                     Of(@base, key),
                     Of(mine, key),
                     Of(theirs, key),
-                    path.Length == 0 ? key : $"{path}:{key}");
+                    ConfigPath.Child(path, key));
 
                 if (child.Present)
                 {

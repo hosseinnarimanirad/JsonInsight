@@ -166,8 +166,22 @@ public sealed class VaultWorkspace
     public string ActiveProject { get; set; } = string.Empty;
 
     /// <summary>Every project, by name. The name is what the user typed; it is also the key.</summary>
-    public Dictionary<string, SourceProject> Projects { get; set; } =
-        new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, SourceProject> Projects
+    {
+        get => _projects;
+        set => _projects = IgnoringCase.Of(value);
+    }
+
+    private Dictionary<string, SourceProject> _projects = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Set when appsettings.json or secrets.json was there and could not be read, so what this holds
+    /// is not what is saved. Never written to disk, and <see cref="VaultSettingsStore.SaveWorkspace"/>
+    /// refuses a workspace carrying it: saving one would replace every project, or every token, with
+    /// the nothing that a failed read produced.
+    /// </summary>
+    [JsonIgnore]
+    public string? Unreadable { get; set; }
 
     // ---------------------------------------------------------------------------------------------
     // The pre-projects shape, and the shared credentials that went with it. Read so they can be
@@ -175,7 +189,13 @@ public sealed class VaultWorkspace
     // being written and the file is left in the new shape only.
     // ---------------------------------------------------------------------------------------------
 
-    public Dictionary<string, VaultConnection>? Connections { get; set; }
+    public Dictionary<string, VaultConnection>? Connections
+    {
+        get => _legacyConnections;
+        set => _legacyConnections = value is null ? null : IgnoringCase.Of(value);
+    }
+
+    private Dictionary<string, VaultConnection>? _legacyConnections;
 
     public string? Document { get; set; }
 
@@ -332,8 +352,13 @@ public sealed class VaultSettings
     public bool LoadTiersAtStartup { get; set; } = true;
 
     /// <summary>Keyed by environment id — see <see cref="SourceEnvironment"/> for the fixed list.</summary>
-    public Dictionary<string, VaultConnection> Connections { get; set; } =
-        new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, VaultConnection> Connections
+    {
+        get => _connections;
+        set => _connections = IgnoringCase.Of(value);
+    }
+
+    private Dictionary<string, VaultConnection> _connections = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Which configured sources are currently being compared — at most <see cref="SourceCatalog.MaxActive"/>
@@ -602,6 +627,13 @@ public static class VaultSettingsStore
         var migrated = workspace.Migrate();
         MergeSecrets(workspace, migrated, problems);
 
+        // Either file being unreadable makes this workspace a guess rather than a reading, and a
+        // guess must not be saved back over the file it failed to read. See SaveWorkspace.
+        if (problems.Count > 0)
+        {
+            workspace.Unreadable = string.Join(" ", problems);
+        }
+
         return (workspace, problems);
     }
 
@@ -828,11 +860,59 @@ public static class VaultSettingsStore
     /// Writes the non-secret half to appsettings.json and the tokens to secrets.json, preserving every
     /// unrelated key in both files. Returns the two paths written.
     /// </summary>
+    /// <remarks>
+    /// Refused, with nothing written, when either file could not be read — when this workspace was
+    /// loaded, or now. A file with a syntax error, or one the other front end has open for a moment,
+    /// used to be read as empty and then saved: every other project's tokens were pruned as orphans,
+    /// or the whole project list was replaced by the one being edited. Both files are also written
+    /// through a temporary file and a rename, so a reader never finds one half written.
+    /// </remarks>
     public static (string AppSettingsPath, string SecretsPath) SaveWorkspace(VaultWorkspace workspace)
     {
+        if (workspace.Unreadable is { } unreadable)
+        {
+            throw new InvalidOperationException(
+                $"The settings could not be read ({unreadable}), so nothing was saved over them. " +
+                "Fix or remove the file named there and try again.");
+        }
+
+        // Read before either file is written, so a secrets file that cannot be read stops the save
+        // rather than leaving appsettings.json saved and the tokens not.
+        var problems = new List<string>();
+        var secrets = ReadSecrets(problems);
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The saved tokens could not be read ({string.Join(" ", problems)}), so nothing was " +
+                "saved over them. Fix or remove that file and try again.");
+        }
+
         SaveAppSettings(workspace);
-        SaveSecrets(workspace);
+        SaveSecrets(workspace, secrets);
         return (AppPaths.AppSettingsFile, SecretsFile);
+    }
+
+    /// <summary>
+    /// Writes a whole file through a temporary one beside it and a rename, so another reader — the
+    /// other front end shares both files — sees the old content or the new and never a truncated one.
+    /// </summary>
+    private static void WriteWhole(string path, string text)
+    {
+        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+
+        try
+        {
+            File.WriteAllText(temporary, text);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                File.Delete(temporary);
+            }
+        }
     }
 
     private static void SaveAppSettings(VaultWorkspace workspace)
@@ -855,15 +935,14 @@ public static class VaultSettingsStore
         // of this file. Do not hand-build the node here.
         root[SectionName] = JsonSerializer.SerializeToNode(workspace, WriteOptions);
 
-        File.WriteAllText(path, root.ToJsonString(WriteOptions));
+        WriteWhole(path, root.ToJsonString(WriteOptions));
     }
 
-    private static void SaveSecrets(VaultWorkspace workspace)
+    /// <param name="existing">What secrets.json holds now, read by the caller so a failed read stops the save.</param>
+    private static void SaveSecrets(VaultWorkspace workspace, Dictionary<string, string> existing)
     {
         var path = SecretsFile;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
-        var existing = ReadSecrets();
 
         // The shared token is gone as a concept: its value was pushed onto every row that had none on
         // load, so what is left under this key is a duplicate of live credentials. Removing it is the
@@ -912,6 +991,36 @@ public static class VaultSettingsStore
             o[key] = value;
         }
 
-        File.WriteAllText(path, o.ToJsonString(WriteOptions));
+        WriteWhole(path, o.ToJsonString(WriteOptions));
+    }
+}
+
+/// <summary>
+/// Puts a dictionary back under a case-insensitive comparer.
+///
+/// <para>
+/// Project names and environment ids are matched without regard to case everywhere in this app, and
+/// the dictionaries holding them are created that way — but the JSON serializer replaces a
+/// pre-initialised dictionary with one of its own, which compares ordinally. So a workspace built in
+/// memory behaved one way and the same workspace read from disk another: after a load, renaming
+/// <c>config</c> to <c>Config</c> looked up the old spelling in a case-sensitive dictionary, missed,
+/// and pruned every token the project had. The setters route through here, so it holds however the
+/// dictionary arrived.
+/// </para>
+/// </summary>
+internal static class IgnoringCase
+{
+    public static Dictionary<string, T> Of<T>(IDictionary<string, T>? source)
+    {
+        var result = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+
+        // Assigned rather than added: a file holding both "Stage" and "stage" keeps the later one
+        // instead of failing to load at all.
+        foreach (var (key, value) in source ?? new Dictionary<string, T>())
+        {
+            result[key] = value;
+        }
+
+        return result;
     }
 }

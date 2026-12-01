@@ -365,4 +365,57 @@ public sealed class ProjectTests
 
         Assert.Contains("name", screen.Status, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Names are matched without regard to case, and that has to survive a trip through the file. The
+    /// serializer replaces a pre-initialised dictionary with one that compares ordinally, so a
+    /// workspace read from disk used to answer differently from the same one built in memory: a
+    /// rename that only changed case looked the old spelling up, missed, and pruned the project's
+    /// tokens.
+    /// </summary>
+    [Fact]
+    public void Project_and_environment_names_ignore_case_after_being_read_from_json()
+    {
+        const string json = """
+            {
+              "ActiveProject": "Config",
+              "Projects": {
+                "Config": { "Connections": { "Stage": { "SecretPath": "kv/app/stage" } } }
+              },
+              "Connections": { "Beta": { "SecretPath": "kv/app/beta" } }
+            }
+            """;
+
+        var workspace = System.Text.Json.JsonSerializer.Deserialize<VaultWorkspace>(json)!;
+
+        Assert.True(workspace.Projects.ContainsKey("config"));
+        Assert.True(workspace.Projects["CONFIG"].Connections.ContainsKey("stage"));
+        Assert.True(workspace.Connections!.ContainsKey("beta"));
+
+        var settings = workspace.SettingsFor("config");
+        Assert.Equal("kv/app/stage", settings.Resolve("STAGE").SecretPath);
+
+        var project = System.Text.Json.JsonSerializer.Deserialize<SourceProject>(
+            """{ "Connections": { "Prod": { "SecretPath": "kv/app/prod" } } }""")!;
+        Assert.True(project.Connections.ContainsKey("prod"));
+    }
+
+    /// <summary>
+    /// A workspace that came from a file which could not be read is a guess, and is never written
+    /// back: saving it would replace every project, or prune every token, with what a failed read
+    /// produced. Refused before either file is touched.
+    /// </summary>
+    [Fact]
+    public void A_workspace_that_could_not_be_read_is_never_saved()
+    {
+        var workspace = new VaultWorkspace { Unreadable = "secrets.json: unexpected end of data" };
+
+        var refused = Assert.Throws<InvalidOperationException>(() => VaultSettingsStore.SaveWorkspace(workspace));
+
+        Assert.Contains("nothing was saved", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("secrets.json", refused.Message, StringComparison.Ordinal);
+
+        // And the marker itself never reaches the file.
+        Assert.DoesNotContain("Unreadable", System.Text.Json.JsonSerializer.Serialize(workspace), StringComparison.Ordinal);
+    }
 }

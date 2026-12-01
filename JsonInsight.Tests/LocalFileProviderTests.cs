@@ -137,6 +137,34 @@ public sealed class LocalFileProviderTests(SampleFiles files) : IDisposable
     }
 
     /// <summary>
+    /// The file changes between the check and the write — while the diff is being read and the tier's
+    /// name typed. A Vault write is refused by Vault in that gap; a file write has to ask the file.
+    /// </summary>
+    [Fact]
+    public async Task A_file_changed_between_the_check_and_the_write_is_not_overwritten()
+    {
+        var path = NewScratchFile(SampleFiles.Canonical(files.Beta));
+        var provider = new LocalFileSourceProvider(files.Flattener);
+        var settings = SampleFiles.Settings();
+
+        var loaded = (await provider.LoadAsync(Definition(path), settings)).Document!;
+        var preflight = await provider.PreflightSaveAsync(loaded, files.Stage.Root, "test edit", settings);
+
+        Assert.True(preflight.Ok);
+        Assert.Null(preflight.Plan!.Stale);
+
+        // Checked and found unchanged — and then something else writes it.
+        File.WriteAllText(path, SampleFiles.Canonical(files.Prod));
+
+        var result = await provider.SaveAsync(loaded, preflight.Plan, settings);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("changed on disk after this was checked", result.Error!, StringComparison.Ordinal);
+        Assert.Equal(SampleFiles.Canonical(files.Prod), File.ReadAllText(path).Trim());
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, $"{Path.GetFileName(path)}.bak-*"));
+    }
+
+    /// <summary>
     /// A file that moved underneath is refused rather than overwritten — and the refusal reaches the
     /// write itself, not only the preflight, so a caller holding a plan built a moment ago cannot get
     /// past it.

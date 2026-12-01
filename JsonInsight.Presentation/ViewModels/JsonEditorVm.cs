@@ -2273,7 +2273,7 @@ public sealed partial class JsonEditorVm : ObservableObject
 
         foreach (var key in keys)
         {
-            var childPath = path.Length == 0 ? key : $"{path}:{key}";
+            var childPath = ConfigPath.Child(path, key);
 
             if (matches is not null && !matches.Contains(childPath))
             {
@@ -2436,7 +2436,7 @@ public sealed partial class JsonEditorVm : ObservableObject
             item[identityField] is JsonValue value &&
             value.TryGetValue<string>(out var id))
         {
-            return $"{path}[{identityField}={id}]";
+            return ConfigPath.Element(path, identityField, id);
         }
 
         return $"{path}[{index}]";
@@ -2504,7 +2504,7 @@ public sealed partial class JsonEditorVm : ObservableObject
                 scalar.TryGetValue<string>(out var text) &&
                 text.Length is > 0 and <= 40)
             {
-                return _main.Classifier.Classify($"{path}:{key}", text) == ValueClass.Secret
+                return _main.Classifier.Classify(ConfigPath.Child(path, key), text) == ValueClass.Secret
                     ? $"{key}: {SecretMasker.Describe(text)}"
                     : $"{key}: {text}";
             }

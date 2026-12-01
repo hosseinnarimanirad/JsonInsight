@@ -1,3 +1,5 @@
+using JsonInsight.Diff;
+
 namespace JsonInsight.Model;
 
 /// <summary>
@@ -52,7 +54,7 @@ public sealed class FlatConfig
     /// <summary>Top-level section names, ordinal-sorted.</summary>
     public IReadOnlyList<string> Sections =>
         _leaves.Keys
-            .Select(p => p.Split(':', 2)[0])
+            .Select(p => ConfigPath.Split(p)[0])
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();

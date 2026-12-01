@@ -52,9 +52,9 @@ public static class EditApplier
     private static void ApplySet(JsonNode root, PendingEdit edit)
     {
         var parentPath = ConfigPath.Parent(edit.Path);
-        var key = ConfigPath.Last(edit.Path);
+        var key = JsonNavigator.KeyOf(edit.Path);
 
-        if (key.Contains('['))
+        if (JsonNavigator.EndsInElement(edit.Path))
         {
             throw new InvalidOperationException(
                 $"'{edit.Path}' names an array element. Editing writes object keys only — change the " +
@@ -73,7 +73,7 @@ public static class EditApplier
     private static void ApplyDelete(JsonNode root, PendingEdit edit)
     {
         var parentPath = ConfigPath.Parent(edit.Path);
-        var key = ConfigPath.Last(edit.Path);
+        var key = JsonNavigator.KeyOf(edit.Path);
 
         if (JsonNavigator.Find(root, parentPath) is not JsonObject parent)
         {
@@ -106,11 +106,11 @@ public static class EditApplier
             }
 
             var parentPath = ConfigPath.Parent(path);
-            var key = ConfigPath.Last(path);
+            var key = JsonNavigator.KeyOf(path);
 
             // An emptied element inside an array is left alone: removing it would shift its
             // siblings, and array membership is not something an edit to a key should decide.
-            if (key.Contains('[') || JsonNavigator.Find(root, parentPath) is not JsonObject parent)
+            if (JsonNavigator.EndsInElement(path) || JsonNavigator.Find(root, parentPath) is not JsonObject parent)
             {
                 return;
             }

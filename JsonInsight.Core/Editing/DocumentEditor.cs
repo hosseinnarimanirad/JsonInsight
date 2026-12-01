@@ -177,7 +177,7 @@ public sealed class DocumentEditor
         }
 
         return JsonNavigator.Find(root, ConfigPath.Parent(path)) is JsonObject parent &&
-               parent.ContainsKey(ConfigPath.Last(path));
+               parent.ContainsKey(JsonNavigator.KeyOf(path));
     }
 
     /// <summary>
@@ -269,7 +269,7 @@ public sealed class DocumentEditor
         }
 
         var parentPath = ConfigPath.Parent(path);
-        var key = ConfigPath.Last(path);
+        var key = JsonNavigator.KeyOf(path);
 
         if (JsonNavigator.Find(Working, parentPath) is not JsonObject parent)
         {
@@ -353,11 +353,16 @@ public sealed class DocumentEditor
         var before = OrdinalJsonWriter.SortedClone(Working);
         var original = JsonNavigator.Find(Original, path);
 
+        // Asked of the parent, not of the node: a key that held JSON null when the document was
+        // opened resolves to null exactly as a key that was not there does. Taking the first for the
+        // second made "undo my change to this key" delete the key, and the next push removed it.
+        var wasThere = path.Length == 0 || Holds(Original, path);
+
         if (path.Length == 0)
         {
             Working = OrdinalJsonWriter.SortedClone(Original);
         }
-        else if (original is null)
+        else if (!wasThere)
         {
             if (IsArrayElement(path))
             {
@@ -371,21 +376,21 @@ public sealed class DocumentEditor
             var parentPath = ConfigPath.Parent(path);
             if (JsonNavigator.Find(Working, parentPath) is JsonObject parent)
             {
-                parent.Remove(ConfigPath.Last(path));
+                parent.Remove(JsonNavigator.KeyOf(path));
             }
         }
         else if (IsArrayElement(path))
         {
-            ReplaceChild(path, original.DeepClone());
+            ReplaceChild(path, original?.DeepClone());
         }
         else
         {
             // The parent may itself have been replaced or removed since, so it is ensured rather
             // than assumed - reverting a node must not depend on its surroundings being untouched.
             var parentPath = ConfigPath.Parent(path);
-            var key = ConfigPath.Last(path);
+            var key = JsonNavigator.KeyOf(path);
 
-            JsonNavigator.EnsureObject(Working, parentPath)[key] = original.DeepClone();
+            JsonNavigator.EnsureObject(Working, parentPath)[key] = original?.DeepClone();
         }
 
         _undo.Add(new DocumentEdit(path, path.Length == 0
@@ -445,7 +450,7 @@ public sealed class DocumentEditor
         }
 
         var parentPath = ConfigPath.Parent(path);
-        var key = ConfigPath.Last(path);
+        var key = JsonNavigator.KeyOf(path);
 
         if (JsonNavigator.Find(Working, parentPath) is not JsonObject parent || !parent.ContainsKey(key))
         {
@@ -589,7 +594,7 @@ public sealed class DocumentEditor
 
         foreach (var key in before.Select(p => p.Key).Union(after.Select(p => p.Key), StringComparer.Ordinal))
         {
-            var childPath = path.Length == 0 ? key : $"{path}:{key}";
+            var childPath = ConfigPath.Child(path, key);
 
             var hadIt = before.TryGetPropertyValue(key, out var was);
             var hasIt = after.TryGetPropertyValue(key, out var now);
@@ -643,7 +648,7 @@ public sealed class DocumentEditor
 
         foreach (var (key, child) in obj)
         {
-            MarkAll(child, path.Length == 0 ? key : $"{path}:{key}", kind, kinds);
+            MarkAll(child, ConfigPath.Child(path, key), kind, kinds);
         }
     }
 

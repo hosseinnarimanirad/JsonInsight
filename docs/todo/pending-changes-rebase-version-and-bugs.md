@@ -184,6 +184,12 @@ Also seen while running the tests: `RepositoryHygieneTests.No_file_names_the_dep
 fails at HEAD (README.md line 27 and four `Samples/prod.*.json` files name the deployment). Not
 caused by this work; either the files or the test's allow-list needs deciding.
 
+**Fixed 2026-12-01 (second pass):** B1 startup crash, B4 `RevertNode` on null, B5 key names
+escaped in paths (`ConfigPath.Escape` / `Child`, `JsonNavigator.KeyOf`), B7 local-file re-check
+before the write, B8 + B9 settings (unreadable file never saved over, atomic writes,
+case-insensitive dictionaries after load), B12 prompt on close in both windows.
+**Dismissed by the user:** B2 and B3 (secrets shown in the Pending changes list and in Compare files).
+
 ### P0 — crash, wrong data pushed, secrets shown or lost
 
 | # | Where | Problem | Fix |

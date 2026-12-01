@@ -517,7 +517,8 @@ skipped there is skipped by none of them.
 
 ⚠️ Everything on screen is live production configuration, credentials included. Never paste a value
 into a report or a commit. The upside of keeping nothing on disk is that there is no folder of
-credentials to leak; the corresponding cost is that closing the window loses anything not pushed.
+credentials to leak; the corresponding cost is that closing the window loses anything not pushed — which is why both
+windows ask before closing while any tier holds unpushed changes.
 
 ## Editing
 
@@ -825,7 +826,7 @@ state for a tier, in between what Vault holds and what anyone had decided to dep
 screen had to be able to explain.
 
 **The cost of removing it is real and worth stating: closing the window loses an edit you have not
-pushed.** There is nowhere to park work overnight. In exchange, a tier has one state, every screen
+pushed.** Both windows ask first, naming the tiers, with *No* as the default answer. There is nowhere to park work overnight. In exchange, a tier has one state, every screen
 shows the same one, and the question "is what I am looking at what is deployed?" has stopped being a
 question.
 
@@ -955,6 +956,13 @@ happen.
 
 Otherwise the tier's name is typed out, and **Push to Vault** sends it.
 
+**A key's name can contain the characters a path uses.** `"Logging:Level"` is a legal JSON key, and
+so is `"a[0]"`. In a path such a name is written escaped — `Logging\:Level`, `a\[0\]` — so the
+flat key and the nested `Logging → Level` are two different paths, each shown, and an edit to one
+changes that one. Unescaped they were the same path: one of the two values never appeared, and
+editing the flat key created a nested twin beside it while every push check passed. A name with
+none of `:`, `[`, `]` or `\` reads exactly as it always has.
+
 ### What stops it going wrong
 
 | | |
@@ -962,6 +970,7 @@ Otherwise the tier's name is typed out, and **Push to Vault** sends it.
 | A document opened for comparison rather than as a source | refused before anything is read |
 | The payload | re-parsed and re-flattened before it leaves, and refused unless it holds precisely the keys the document holds |
 | The comparison | made against a read taken moments earlier, not against what was on screen |
+| A local file that changed after the check | the file is read again immediately before the write, and the write is refused unless it still holds what the diff was shown against — the stand-in for Vault's check-and-set |
 | A base version that is no longer live | refused outright — nothing is sent, and the screen offers to update to the live version with the edits kept |
 | The write itself | carries that version as a KV v2 **check-and-set**, so a secret that moved in between is refused by Vault rather than clobbered |
 | Afterwards | read back and compared — "the POST returned 200" and "Vault holds what I sent" are different claims, and only one of them is the reason to press the button |

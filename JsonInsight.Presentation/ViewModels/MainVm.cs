@@ -261,6 +261,28 @@ public sealed partial class MainVm : ObservableObject
     }
 
     /// <summary>
+    /// What to ask before the window closes, or null when it may simply close.
+    ///
+    /// <para>
+    /// Nothing is kept on disk, by design, so closing the window is the one act that loses an edit
+    /// for good — and both windows used to do it without a word. Both hosts ask this and show it in
+    /// their own message box; the wording is here so they cannot drift apart.
+    /// </para>
+    /// </summary>
+    public string? CloseWarning
+    {
+        get
+        {
+            var tiers = Store?.ModifiedTiers ?? [];
+
+            return tiers.Count == 0
+                ? null
+                : $"{string.Join(", ", tiers)} {(tiers.Count == 1 ? "has" : "have")} changes that have not " +
+                  "been pushed. They exist only in this window and are lost when it closes.\n\nClose anyway?";
+        }
+    }
+
+    /// <summary>
     /// Re-asks whether anything is unsaved. Called by whatever touches the store, so the top bar's
     /// push button lights up as an edit is made rather than at the next tab switch.
     /// </summary>
@@ -285,6 +307,13 @@ public sealed partial class MainVm : ObservableObject
         var (workspace, _) = VaultSettingsStore.LoadWorkspace();
         Projects = new ProjectsVm(this);
 
+        // Before either branch: opening a project clears the document store, and the store does not
+        // exist until the engine does. With "Always open the last project" ticked this ran after
+        // that branch, so the app threw on a null store before its window ever appeared — and in the
+        // Photino app, where this object is built by the service container, the box could not be
+        // unticked again because every attempt to build it threw the same way.
+        InitializeEngine();
+
         // Opening on the list is the default, and it is the reason nothing is read from Vault until a
         // project is picked: the app used to fire a read on launch that nobody asked for, and with
         // more than one project that read would also have been against whichever secrets happened to
@@ -295,9 +324,8 @@ public sealed partial class MainVm : ObservableObject
             return;
         }
 
-        // The engine and the empty tabs exist either way, so the window is whole the moment it opens
-        // and picking a project is a load rather than a construction.
-        InitializeEngine();
+        // The empty tabs exist either way, so the window is whole the moment it opens and picking a
+        // project is a load rather than a construction.
         BuildTabs([]);
         Status = workspace.Projects.Count == 0
             ? "No projects yet. Create one to choose where its dev, stage, beta and prod come from."
