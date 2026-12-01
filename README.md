@@ -675,6 +675,14 @@ Two things follow from applying as you type, and both are load-bearing:
   are tokens and PEM blocks hundreds of characters long, and reading one of those a screen-width at a
   time is not reading it. Turning it off is for the opposite need — seeing the indentation of a deep
   structure without every long value folding the shape out of it.
+- **The JSON is syntax-coloured**, in both front ends: keys in one blue so the structure reads
+  first, then strings, numbers and the literals `true`/`false`/`null` each in their own colour, with
+  the punctuation muted. The value colours are by *type* on purpose — `"5000"` against `5000` is a
+  real difference in these documents, and the two no longer look alike. They are theme brushes
+  (`Brush.JsonKey` … in the XAML, `--brush-json-key` … in the CSS), so `Ctrl+D` repaints them. The
+  Photino pane gets them from a CodeMirror highlight style in `editor-src/editor.js` (rebuild the
+  bundle with `npm run build` there after changing it); the WPF pane from `JsonColorizer`, which
+  reads a line at a time and leaves half-typed text it cannot read in the plain text colour.
 - **Every search box in the app clears itself.** The `×` appears once there is something to clear
   and is part of the field's own template, so the filter on All tiers, the path search here and the
   find box all have it without any of them knowing they do.

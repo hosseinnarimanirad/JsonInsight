@@ -56,4 +56,14 @@
     <SolidColorBrush x:Key="Brush.FindSoft" Color="#FFF3B8" />
     <SolidColorBrush x:Key="Brush.Find" Color="#FFC94D" />
 
+    <!-- Syntax colours for the JSON in the Tier editor's pane. A rendering rule again, not a
+         finding: they say what kind of token something is, never whether it differs. Keys take the
+         one blue so the structure reads first; values are told apart by type, since "5000" against
+         5000 is a real difference here. -->
+    <SolidColorBrush x:Key="Brush.JsonKey" Color="#1F5FB8" />
+    <SolidColorBrush x:Key="Brush.JsonString" Color="#2A7A43" />
+    <SolidColorBrush x:Key="Brush.JsonNumber" Color="#A8501A" />
+    <SolidColorBrush x:Key="Brush.JsonKeyword" Color="#8E3FB5" />
+    <SolidColorBrush x:Key="Brush.JsonPunctuation" Color="#5A6675" />
+
 </ResourceDictionary>

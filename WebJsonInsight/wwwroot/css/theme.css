@@ -74,6 +74,18 @@
     --brush-find: #FFC94D;
 
     /*
+     * Syntax colours for the JSON in the Tier editor's pane. A rendering rule again, not a finding:
+     * they say what kind of token something is, never whether it differs. Keys take the one blue so
+     * the structure reads first; values are told apart by type, since "5000" against 5000 is a real
+     * difference here. Each is dark enough to read on the white pane and on the read-only grey.
+     */
+    --brush-json-key: #1F5FB8;
+    --brush-json-string: #2A7A43;
+    --brush-json-number: #A8501A;
+    --brush-json-keyword: #8E3FB5;
+    --brush-json-punctuation: #5A6675;
+
+    /*
      * The editor's change marks, which are deliberately NOT the findings colours: green/amber/red
      * here mean added/edited/removed against the document as opened, where blue elsewhere means two
      * tiers differ. Rendering them in the same palette would make "I changed this" and "these
@@ -136,6 +148,12 @@
        findings colour is re-mixed here: a pale yellow on a #0F1216 pane hides the text on top of it. */
     --brush-find-soft: #4A3F1B;
     --brush-find: #8A6D1F;
+
+    --brush-json-key: #7FB2F5;
+    --brush-json-string: #8FCB8B;
+    --brush-json-number: #E8A66A;
+    --brush-json-keyword: #C39BF0;
+    --brush-json-punctuation: #9BA7B6;
 
     --brush-added: #4FC189;
     --brush-added-soft: #15301F;

@@ -222,6 +222,12 @@ Recent, and each was a deliberate reversal of something that looked reasonable:
   the selected tier, rebuilt (and re-checked) on every tier change and every discard; the standalone
   `PushDialog` in both hosts is gone, and so is the review's own preview against the tier as read.
   One column: tier/check/discard → destination → queued changes → live diff → typed confirmation.
+- **Unsaved edits survive a fresh read** *(2026-12-01)*. `DocumentStore.Rebase` replaces
+  `Drop` on Pull (`MainVm.RefreshFromVaultAsync`), per-row Load and the push window's Update button
+  (both through `MainVm.AdoptDocument`). `DocumentRebaser` is the three-way merge (base =
+  `DocumentEditor.Original`, mine = `Working`, theirs = the fresh root); conflicts live in the store
+  per tier, count as unsaved, and gate `ChangesVm.CanPushNow`. `PushPlan.Stale` is unchanged as a
+  fence. A repointed source on Apply still drops, after asking.
 - **Version history is a read-only query, made when asked, and nothing is kept** *(2026-11-10)*.
   No cache, no disk: the Tier editor's panel holds the versions it read only while open (so it can
   follow the tree without re-reading), a Text diff side holds only the one old version on screen.

@@ -11,8 +11,9 @@
 import { EditorState, Compartment, StateEffect, StateField, Annotation, EditorSelection } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, drawSelection, Decoration, highlightActiveLine } from '@codemirror/view';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
-import { foldGutter, foldKeymap, foldedRanges, unfoldEffect, indentOnInput, bracketMatching, indentUnit } from '@codemirror/language';
+import { foldGutter, foldKeymap, foldedRanges, unfoldEffect, indentOnInput, bracketMatching, indentUnit, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { json } from '@codemirror/lang-json';
+import { tags } from '@lezer/highlight';
 
 // Marks a change that came from .NET, so it is not echoed back as typing.
 const fromHost = Annotation.define();
@@ -99,6 +100,18 @@ const theme = EditorView.theme({
     '&.readonly .cm-content': { color: 'var(--brush-text-secondary)' },
 });
 
+// Syntax colours. The json() language already parses the text - that is what the fold gutter
+// reads - but without a highlight style every token stayed the one text colour. Keys, strings,
+// numbers and the three literals each get their own; the same five tokens colour the WPF pane
+// (JsonColorizer), so a key is the same blue in both apps.
+const jsonColours = HighlightStyle.define([
+    { tag: tags.propertyName, color: 'var(--brush-json-key)' },
+    { tag: tags.string, color: 'var(--brush-json-string)' },
+    { tag: tags.number, color: 'var(--brush-json-number)' },
+    { tag: [tags.bool, tags.null], color: 'var(--brush-json-keyword)' },
+    { tag: [tags.separator, tags.squareBracket, tags.brace], color: 'var(--brush-json-punctuation)' },
+]);
+
 // ------------------------------------------------------------------ the API Blazor calls
 
 const readOnly = new Compartment();
@@ -138,6 +151,7 @@ window.jsonInsightEditor = {
                     indentUnit.of('  '),
                     EditorState.tabSize.of(2),
                     json(),
+                    syntaxHighlighting(jsonColours),
                     keymap.of([...foldKeymap, ...defaultKeymap, indentWithTab]),
                     matchField,
                     theme,

@@ -56,4 +56,10 @@
     <SolidColorBrush x:Key="Brush.FindSoft" Color="#4A3F1B" />
     <SolidColorBrush x:Key="Brush.Find" Color="#8A6D1F" />
 
+    <SolidColorBrush x:Key="Brush.JsonKey" Color="#7FB2F5" />
+    <SolidColorBrush x:Key="Brush.JsonString" Color="#8FCB8B" />
+    <SolidColorBrush x:Key="Brush.JsonNumber" Color="#E8A66A" />
+    <SolidColorBrush x:Key="Brush.JsonKeyword" Color="#C39BF0" />
+    <SolidColorBrush x:Key="Brush.JsonPunctuation" Color="#9BA7B6" />
+
 </ResourceDictionary>

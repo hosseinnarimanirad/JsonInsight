@@ -100,6 +100,9 @@ public partial class JsonEditorView : UserControl
         _matches = new FindMatchRenderer(this);
         Editor.TextArea.TextView.BackgroundRenderers.Add(_matches);
 
+        // Syntax colours: keys, strings, numbers and literals each in their own theme brush.
+        Editor.TextArea.TextView.LineTransformers.Add(new JsonColorizer());
+
         // The pane's undo is the view model's (see the Ctrl+Z handling in OnPaneKeyDown), so the
         // editor keeps none of its own: two stacks over one text would each undo the other's work.
         Editor.Document.UndoStack.SizeLimit = 0;
