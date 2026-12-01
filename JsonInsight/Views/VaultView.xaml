@@ -147,7 +147,7 @@
                                             <CheckBox Grid.Column="0" IsChecked="{Binding Active}"
                                                       IsEnabled="{Binding CanActivate}"
                                                       VerticalAlignment="Center"
-                                                      ToolTip="Compare this source. Four at a time - a fifth is refused with a note rather than silently dropped. The tick is saved as you make it; press Apply to rebuild the other tabs around it." />
+                                                      ToolTip="Work with this source: it is read, and shown on every tab. One that is not ticked is neither. Four at a time - a fifth is refused with a note rather than silently dropped. The tick is saved as you make it; press Apply to rebuild the other tabs around it." />
 
                                             <TextBlock Grid.Column="1" Text="{Binding Label}"
                                                        Style="{StaticResource Text.Base}" FontWeight="SemiBold"
@@ -300,7 +300,7 @@
                                                     Command="{Binding DataContext.LoadRowCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     CommandParameter="{Binding}"
                                                     IsEnabled="{Binding CanLoad}"
-                                                    ToolTip="Read this source now and show it on the Tier editor, All tiers and Text diff. Pull in the title bar does all of them; this does one. Off until Test has read this source, and off again after any edit to the row.">
+                                                    ToolTip="Read this source now and show it on the Tier editor, All tiers and Text diff. Pull in the title bar does all of them; this does one. Off until the row is ticked ON and Test has read this source, and off again after any edit to the row.">
                                                 <TextBlock VerticalAlignment="Center">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">

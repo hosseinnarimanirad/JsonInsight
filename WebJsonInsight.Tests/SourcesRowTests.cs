@@ -192,6 +192,7 @@ public sealed class SourcesRowTests : TestContext
         row.Address = "https://vault.test";
         row.Token = "hvs.test";
         row.SecretPath = "kv/app/stage/resources/config/ui.json";
+        row.Active = true;
 
         var page = Render(main);
         Assert.True(Action(page, row, "Load").HasAttribute("disabled"));

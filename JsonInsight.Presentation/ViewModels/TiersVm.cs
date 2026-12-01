@@ -156,10 +156,8 @@ public sealed partial class TiersVm : ObservableObject
     /// Narrows a loaded set to the columns this grid compares.
     ///
     /// <para>
-    /// Everything configured is read — see <see cref="MainVm.Compared"/> — so the Tier editor and the
-    /// Text diff can reach a fifth environment without one being re-ticked. This grid is four columns
-    /// wide, so it shows what was ticked and nothing else; a document that is loaded but not compared
-    /// is not missing, it is simply not one of the four being asked about.
+    /// Only ticked sources are read, so this normally keeps everything — see
+    /// <see cref="MainVm.Compared"/> for the two cases where the loaded set is wider.
     /// </para>
     /// </summary>
     private IEnumerable<T> Compared<T>(IEnumerable<T> loaded) where T : notnull
@@ -367,15 +365,15 @@ public sealed partial class TiersVm : ObservableObject
     }
 
     /// <summary>
-    /// Reads every tier again and rebuilds the grid. Nothing is written: a pull replaces what is in
-    /// memory, and what is in memory is all there is.
+    /// Reads every tier again and rebuilds the grid. Nothing is written.
+    ///
+    /// <para>
+    /// Unsaved edits survive it. A pull used to replace what was in memory outright, so it asked
+    /// first — a second press to confirm throwing the edits away. They are carried over to the
+    /// freshly read documents now (see <see cref="DocumentStore.Rebase"/>), so there is nothing to
+    /// confirm: the report says what was kept, and names any key that changed on both sides.
+    /// </para>
     /// </summary>
-    /// <summary>
-    /// Whether the next Pull press is the one that goes ahead and discards. See
-    /// <see cref="PullFromVaultAsync"/>; reset by anything that resolves the question.
-    /// </summary>
-    private bool _confirmingDiscard;
-
     [RelayCommand]
     private async Task PullFromVaultAsync()
     {
@@ -383,20 +381,6 @@ public sealed partial class TiersVm : ObservableObject
         {
             return;
         }
-
-        // A pull re-reads every source and replaces what is in memory, so unsaved edits go with it.
-        // Asked rather than assumed, and asked the way the Delete button on the projects screen asks
-        // — a second press rather than a dialog, so the same code serves both front ends.
-        if (!_confirmingDiscard && _main.Store.ModifiedTiers is { Count: > 0 } modified)
-        {
-            _confirmingDiscard = true;
-            Report($"{string.Join(", ", modified)} " +
-                   $"{(modified.Count == 1 ? "has" : "have")} unsaved changes that a pull would discard. " +
-                   "Push first to keep them, or press Pull again to re-read and throw them away.");
-            return;
-        }
-
-        _confirmingDiscard = false;
 
         await BusyGuard.RunAsync(
             busy => Busy = busy,
@@ -418,7 +402,16 @@ public sealed partial class TiersVm : ObservableObject
                     PullReport.Add(line.Text);
                 }
 
-                Report(report.Summary);
+                // What became of the unsaved edits, under the per-tier lines and in the one line the
+                // status bar has: it is the part of a pull that is about the user's own work.
+                foreach (var line in _main.CarriedOver)
+                {
+                    PullReport.Add(line);
+                }
+
+                Report(_main.CarriedOver.Count == 0
+                    ? report.Summary
+                    : $"{report.Summary} {string.Join(" ", _main.CarriedOver)}");
             },
             ex => Report($"Pull failed: {ex.Message}"));
     }

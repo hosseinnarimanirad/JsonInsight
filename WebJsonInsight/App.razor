@@ -76,7 +76,7 @@
                 <button class="btn btn-primary" disabled="@(!Main.CanPull)"
                         @onclick="Pull"
                         title="@(Main.PullBlocked
-                                   ?? "Read every configured source again, from Vault or from disk — every one that has a source, not only the ones being compared. Nothing is written: a pull replaces what is in memory, and what is in memory is all there is.")">
+                                   ?? "Read every configured source again, from Vault or from disk — every one ticked ON on the Sources tab. Nothing is written. Unsaved changes are kept: they are re-applied on what is read, and a key changed on both sides is listed in Pending changes for you to choose.")">
                     <Icon Name="@(Main.VaultBusy ? "refresh" : "pull")" Class="@(Main.VaultBusy ? "spinning" : "")" />
                     <span>@(Main.VaultBusy ? "Pulling…" : "Pull from Vault or disk")</span>
                 </button>

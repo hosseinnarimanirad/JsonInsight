@@ -363,7 +363,17 @@ select.field { cursor: pointer; }
     flex-direction: column;
     gap: 10px;
     padding-bottom: 14px;
+    /* The screen scrolls as a whole, as the WPF one does. Without these three it had no scroll at
+     * all: nothing above it overflows either, and the page itself is overflow: hidden, so every
+     * project below the window's edge was simply cut off. */
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
 }
+
+/* The list card is overflow: hidden, so as a flex child of a height-limited column it would shrink
+ * and clip its own rows rather than let the screen scroll. */
+.projects > .card { flex: none; }
 
 .new-project-row {
     display: grid;
@@ -1438,6 +1448,11 @@ select.field { cursor: pointer; }
 .changes-list { display: flex; flex-direction: column; flex: none; max-height: 260px; }
 .changes-list .card-head { flex: none; padding: 9px 14px; }
 .changes-list .grid-scroll { min-height: 0; }
+
+/* Keys changed on both sides, waiting for a choice. Edged in the warning colour: it is the one list
+   in this window that stops the push. */
+.conflicts-list { border-color: var(--brush-shape); max-height: 200px; }
+.conflicts-list .btn + .btn { margin-left: 4px; }
 
 .push-confirm { display: flex; align-items: center; gap: 9px; }
 .push-confirm label { font-size: var(--font-size-small); white-space: nowrap; }

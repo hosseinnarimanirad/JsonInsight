@@ -224,8 +224,8 @@ restructuring a section, pasting in a block someone sent you, retyping a subtree
 *Replacing JSON wholesale* below. **Push to Vault** is the only way an edit leaves this window;
 there is no Save, because there is nowhere to save to. The tier picker names each tier's version in
 the list — `dev v39`, `prod v11`, or `dev (file)` — because that is the version a push is built on,
-and the one a push is refused over if somebody replaces it first. It offers every source that was
-read, not only the four being compared. **History** opens the selected node's version history beside
+and the one a push is refused over if somebody replaces it first. It offers the sources ticked **ON**
+on the Sources tab, the same ones the grid compares. **History** opens the selected node's version history beside
 the tree — see *History* below.
 
 **All tiers** — one row per configuration path, one column per tier, each column headed by where its
@@ -281,15 +281,17 @@ anything on Vault Enterprise, and it is empty on every row in these deployments 
 `appsettings.json`, still read and still sent when present, rather than taking a column on the row
 from the JSON path, which is the longest thing here and the one most worth reading in full.
 
-Tick **ON** to make a row one of the compared columns; four at a time, and a fifth is refused here
+Tick **ON** to work with a row's source; four at a time, and a fifth is refused here
 with a reason rather than accepted and quietly dropped later. The tick is written as you make it;
 **Apply** is what rebuilds the other tabs around it. Until something is ticked and applied,
 `config/tiers.json` decides that instead, so an existing install upgrades to this tab without moving.
 
-**ON decides what is compared, not what is read.** A pull reads *every* environment with a source
-configured, ticked or not, so a fifth one is available on the **Tier editor** and **Text diff**
-without a trip back here to untick something first. Only the **All tiers** grid is capped, because
-only the grid is four columns wide — it says so above itself when more was read than it is showing.
+**ON decides what is read, and so what every tab shows.** A source that is not ticked is not read by
+a pull and appears nowhere: it is not a column on **All tiers**, and it is not in the **Tier editor**
+or **Text diff** pickers. For a while every configured source was read and only the grid followed the
+tick, so a fifth environment could be edited without unticking one of the four — and an unticked
+source stayed in every picker, which read as the tick not having worked. To work on a fifth
+environment now, untick one of the four and press **Apply**. **Load** on a row needs the tick too.
 
 **A row ticked ON with nothing behind it turns Pull off.** It used to be skipped with a note, which
 meant the honest outcome — a comparison missing the column somebody had just asked for — arrived
@@ -367,8 +369,8 @@ tab describing the set it was built from, so ticking a source changed a file and
 only ways to catch up were to restart the app or open another project and come back.
 
 **Only what actually moved is read again.** A source nobody touched keeps the document it already
-has, unsaved edits included. Unticking `prod` costs no request at all — it is still read, it just
-stops being one of the four columns — and adding one local file reads exactly that file. A source is
+has, unsaved edits included. Unticking `prod` costs no request at all — it simply leaves every
+tab — and adding one local file reads exactly that file. A source is
 re-read when it is new to the catalog or when its connection has moved: kind, address, namespace,
 token, secret path, file or TLS setting. The restart endpoint is deliberately not in that list, which
 is what keeps closing the **Restart config…** dialog from re-reading four secrets.
@@ -377,7 +379,8 @@ is what keeps closing the **Restart config…** dialog from re-reading four secr
 has left the catalog entirely, takes its in-memory edits with it — they were made against something
 this project no longer reads. So the rebuild stops, and the status line names the tiers and offers
 the two ways out: push them first, or press **Apply** again to rebuild and throw them away. The same
-second-press shape as **Pull** and as **Delete** on the projects screen.
+second-press shape as **Delete** on the projects screen. (A **Pull**, or a **Load** of the same
+source, no longer needs it: those keep the edits — see *Unsaved edits survive a fresh read*.)
 
 **Logs** — everything the app has said, newest first: every warning, every read failure and every
 status line, each with the time it happened. **Clear** empties it.
@@ -492,7 +495,8 @@ skipped there is skipped by none of them.
 - **What Vault holds is read immediately beforehand**, so the comparison being confirmed is against
   the current version rather than against whatever was on screen.
 - **A push built on a version that is no longer live is refused outright.** If the secret was read at
-  v34 and Vault now holds v36, nothing is sent: pull again, redo the change against v36, and push.
+  v34 and Vault now holds v36, nothing is sent. **Update to v36 and keep my changes** re-applies the
+  edits on v36, key by key, and the push is then checked and confirmed against that.
   The check-and-set below cannot catch this one — the version it carries is the *current* one, so the
   write lands cleanly on top of the other person's upload and reports success.
 - **The write carries that version as a check-and-set**, so a secret somebody else changed in between
@@ -559,9 +563,9 @@ or a glob once it contains a `*` — and click any node. Its subtree appears as 
 what the writer would emit for it, so pasting it straight back is a no-op rather than a reformat.
 
 **A pull leaves you where you were.** Every tab is rebuilt around the freshly read documents — this
-one has to be, since its whole state is an edit of a particular document and keeping it over a
-re-read would mean editing one tree while showing another. The *place* is not that state, so it is
-carried over: the same tier stays selected and the same node comes back, scrolled to. Pull used to
+one has to be, since its whole state is an edit of a particular document. The edits themselves are
+re-applied on the new documents (see *Unsaved edits survive a fresh read*), and the *place* is
+carried over too: the same tier stays selected and the same node comes back, scrolled to. Pull used to
 drop you on the first writable tier with nothing open, which made the button that gets you current
 also the button that undid however far you had navigated. A tier or a path the new documents no
 longer have simply does not come back — the default is honest there, and selecting the parent
@@ -868,9 +872,9 @@ if the version on screen is not the one this was built from, **the push is refus
 confirmation box beside it, both go dead, and the screen says why:
 
 > Nothing was sent. This was built from v34 and kv/app/stage now holds v36 — somebody uploaded in
-> between, and pushing would replace their version rather than merge with it. Save your work outside
-> this app first — pulling replaces what is in memory, and these changes are only here — then pull
-> again, redo them against v36, and push.
+> between, and pushing would replace their version rather than merge with it. Update to v36 and keep
+> your changes: they are re-applied on that version, and a key that changed on both sides is listed
+> for you to choose.
 
 This used to be a warning that let the push through, on the reasoning that the diff showed what was
 really being replaced. That is true and it is not enough: what the diff shows is *their* version
@@ -878,12 +882,64 @@ against *your whole document*, and the whole document is this app's unit of chan
 does not merge their change, it deletes it, through a check-and-set that reports success. A
 concurrency guard that cannot refuse anything is a label, not a guard.
 
-The way out is deliberately manual. This app cannot merge two documents and must not pretend to, and
-the pull that gets you a fresh base **replaces what is in memory** — which is why the sentence says
-to save your work before you do it rather than leaving that to be discovered. The same fence stands
-in front of a local-file source whose file changed on disk since it was loaded, worded for a file:
-there is no version number to name, and the backup taken before an overwrite makes such a write
-recoverable, not consented to.
+The way out is one button, beside *Check Vault again*: **Update to v36 and keep my changes**. It
+reads the source again and carries the unsaved edits over to what it holds — see the next section.
+Nothing is sent by it; the push is then checked and confirmed against v36 like any other. The same
+fence stands in front of a local-file source whose file changed on disk since it was loaded, worded
+for a file (*Re-read the file and keep my changes*): there is no version number to name, and the
+backup taken before an overwrite makes such a write recoverable, not consented to.
+
+### Unsaved edits survive a fresh read
+
+A tier is read again in three places: **Pull**, **Load** on a Sources row, and the Update button
+above. Each used to throw away every edit made on the copy it replaced — a pull asked first, a load
+did not, and the push screen's answer to "somebody uploaded in between" was to save your work
+somewhere else, pull, and redo it by hand. The stated reason was that this app cannot merge two
+documents. It cannot merge two *texts*; it can tell, key by key, who changed what, because it still
+holds the version the edits were made on.
+
+So the edits are re-applied on the newer version, comparing three things per key — the version that
+was read (*base*), the edit (*mine*), and what the source holds now (*theirs*):
+
+| | |
+|---|---|
+| I changed it, they did not | my change is **kept** |
+| We both changed it to the same thing | **already there** — nothing left to push for that key |
+| We both changed it, differently | a **conflict** — theirs stands until somebody chooses |
+| I did not change it | theirs, always |
+
+The unit is as small as it can honestly be: objects are merged key by key, and an array of
+structures position by position while it has the same number of elements on all three sides. An
+array whose length changed, and an array of plain values, is one unit — after an insertion, position
+no longer says which element is which. A section removed on one side and edited on the other is one
+conflict on the section.
+
+**A conflict is never settled by the app.** Pending changes lists each one above the queued changes —
+what the key was, mine, and what the source holds now — with **Keep mine** and **Keep theirs**. Keep
+mine applies the edit as an ordinary, undoable change; Keep theirs gives it up. **The push is off
+until every one is chosen**, and the tier counts as unsaved for as long as one is open, even when
+every other edit has gone out — an edit that is neither applied nor given up must not vanish because
+the window was closed. A conflict nobody has decided is still a conflict after the next pull.
+Secrets are described there, never shown, and so is a whole section or array (by its size).
+
+What the read did is said in one line per tier, on the status bar, in the pull report and in Logs:
+
+```
+dev Vault v34 → Vault v36: 5 unsaved change(s) kept, 1 already there, 2 changed on both sides — choose in Pending changes.
+```
+
+Three things it deliberately does not do:
+
+- **The undo history does not come across.** It described trees built on the old version, and
+  stepping back into one would put the old version's values over the new one's. The carried-over
+  edits are where the new history starts.
+- **A source repointed on the Sources tab still discards**, after asking. Edits made against one
+  secret are not re-applied on a different one; that would copy one environment's values into
+  another.
+- **A tier that cannot be read again keeps what it had.** If a pull finds `prod` unreachable while it
+  holds unsaved edits, the document they were made on stays on screen with them, and the problem is
+  reported, rather than the column going UNAVAILABLE over edits that could then be neither seen nor
+  pushed.
 
 The diff still appears on a refused push. It is what says how much of somebody else's work the push
 would have taken out — it just stops promising a version number for a write that is not going to
@@ -898,7 +954,7 @@ Otherwise the tier's name is typed out, and **Push to Vault** sends it.
 | A document opened for comparison rather than as a source | refused before anything is read |
 | The payload | re-parsed and re-flattened before it leaves, and refused unless it holds precisely the keys the document holds |
 | The comparison | made against a read taken moments earlier, not against what was on screen |
-| A base version that is no longer live | refused outright — nothing is sent, and the screen says to pull again and redo the change against what is there now |
+| A base version that is no longer live | refused outright — nothing is sent, and the screen offers to update to the live version with the edits kept |
 | The write itself | carries that version as a KV v2 **check-and-set**, so a secret that moved in between is refused by Vault rather than clobbered |
 | Afterwards | read back and compared — "the POST returned 200" and "Vault holds what I sent" are different claims, and only one of them is the reason to press the button |
 
@@ -1228,6 +1284,9 @@ The load-bearing ones:
   its cells read as unknown rather than as missing, no row counts it as a gap, and no rollup offers
   to promote a subtree into it. The refresher reports it rather than substituting anything, because
   there is nothing to substitute.
+- **Edits over a newer version.** `RebaseTests` pins the three-way merge — kept, already there,
+  conflict, added and removed sections, `null` against absent, arrays by position and as a unit — and
+  that an undecided conflict keeps the tier unsaved and survives another fresh read.
 - **Document editing.** Undo and redo walk the history exactly, a change after an undo drops the redo
   branch, revert-all is itself undoable, the original tree is never mutated (it is what *compare*
   compares against), and invalid JSON is refused without disturbing anything. What comes out is a

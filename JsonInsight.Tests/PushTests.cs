@@ -318,12 +318,12 @@ public sealed class PushPlanTests
         Assert.False(moved.BaseMatchesLive);
         Assert.NotNull(moved.Stale);
 
-        // It names both versions, and it says what to do — pulling is the only way forward and it
-        // discards what is in memory, which is the part worth saying before somebody does it.
+        // It names both versions, and it says what to do: update to the live version with the
+        // changes kept. It used to say to save the work elsewhere, pull, and redo it by hand.
         Assert.Contains("v34", moved.Stale!, StringComparison.Ordinal);
         Assert.Contains("v36", moved.Stale!, StringComparison.Ordinal);
-        Assert.Contains("pull again", moved.Stale!, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Save your work", moved.Stale!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("keep your changes", moved.Stale!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("pull again", moved.Stale!, StringComparison.OrdinalIgnoreCase);
 
         // A tier that never came from Vault has nothing to be behind.
         Assert.True(Plan("{}", """{"A":1}""", liveVersion: 36, baseVersion: null).BaseMatchesLive);

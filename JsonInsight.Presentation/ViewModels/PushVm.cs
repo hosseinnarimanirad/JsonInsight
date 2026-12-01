@@ -221,6 +221,9 @@ public sealed partial class PushVm : ObservableObject
 
     public bool IsStale => Stale is not null;
 
+    /// <summary>The Vault version the last check found, for naming it. Null for a file or before a check.</summary>
+    public int? LiveVersion => _plan is { Kind: SourceKind.Vault } plan ? plan.LiveVersion : null;
+
     partial void OnTierChanged(TierDocument? value)
     {
         // First, and before anything below reads Provider: this is the one thing that can change which

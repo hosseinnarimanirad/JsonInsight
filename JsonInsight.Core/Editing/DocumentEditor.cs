@@ -58,6 +58,22 @@ public sealed class DocumentEditor
         Working = OrdinalJsonWriter.SortedClone(document.Root);
     }
 
+    /// <summary>
+    /// An editor over a freshly read document that already holds edits — the ones carried over from
+    /// the version they were made on. See <see cref="DocumentStore.Rebase"/>.
+    ///
+    /// <para>
+    /// The carried-over tree is where this editor starts rather than a step on its undo stack: the
+    /// history it had described trees that no longer exist, and an Undo that silently took every
+    /// carried-over edit back out would be the discard this exists to avoid.
+    /// </para>
+    /// </summary>
+    internal DocumentEditor(TierDocument document, JsonNode working)
+        : this(document)
+    {
+        Working = OrdinalJsonWriter.SortedClone(working);
+    }
+
     public TierDocument Document { get; }
 
     /// <summary>The tree as loaded. Never mutated - it is what "compare with the original" compares against.</summary>
@@ -377,6 +393,35 @@ public sealed class DocumentEditor
             : $"undid changes to {path}", before));
 
         _redo.Clear();
+    }
+
+    /// <summary>
+    /// Makes one path hold exactly <paramref name="json"/>, or nothing when it is null — the way a
+    /// conflict is settled in favour of the edit made here. One undoable step, like any other edit.
+    ///
+    /// <para>
+    /// Unlike <see cref="Replace"/> it does not need the surroundings to be as they were: a parent
+    /// object that has gone is put back, and removing something already absent is not an error.
+    /// </para>
+    /// </summary>
+    public void Put(string path, string? json)
+    {
+        if (json is null)
+        {
+            if (path.Length > 0 && Holds(path))
+            {
+                Remove(path);
+            }
+
+            return;
+        }
+
+        if (path.Length > 0 && !IsArrayElement(path))
+        {
+            JsonNavigator.EnsureObject(Working, ConfigPath.Parent(path));
+        }
+
+        Replace(path, json);
     }
 
     /// <summary>Deletes the node at <paramref name="path"/> outright.</summary>

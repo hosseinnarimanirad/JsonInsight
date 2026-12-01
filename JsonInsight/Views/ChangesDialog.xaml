@@ -34,6 +34,13 @@
                             Command="{Binding CheckAgainCommand}"
                             ToolTipService.ShowOnDisabled="True"
                             ToolTip="Read what this would replace again, right now, and rebuild the comparison. This is a read — nothing is sent." />
+                    <!-- Only while it is the way forward: the source has moved since this tier was
+                         read. It reads the source again and re-applies the changes on what it holds. -->
+                    <Button Style="{StaticResource Button.Small}" Margin="6,0,0,0"
+                            Content="{Binding UpdateLabel}"
+                            Command="{Binding UpdateKeepingCommand}"
+                            Visibility="{Binding CanUpdate, Converter={StaticResource BoolVis}}"
+                            ToolTip="Read this source again and keep your unsaved changes on top of what it holds now. A change to a key the newer version did not touch is kept; a key changed on both sides is listed for you to choose. Nothing is sent." />
                     <Button Style="{StaticResource Button.Small}" Content="Discard this tier's changes"
                             Command="{Binding DiscardTierCommand}" Margin="6,0,0,0" />
 
@@ -99,6 +106,75 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+        </Border>
+
+        <!-- Keys changed both here and at the source. Above everything else in the body because
+             they are decided first: none of them is in the document yet, and the push is off until
+             each one has been given to one side or the other. -->
+        <Border DockPanel.Dock="Top" Style="{StaticResource Card.Flush}" Margin="0,0,0,10"
+                BorderBrush="{DynamicResource Brush.Shape}"
+                Visibility="{Binding HasConflicts, Converter={StaticResource BoolVis}}">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Style="{StaticResource TableHeader}">
+                    <TextBlock Text="CHANGED ON BOTH SIDES — CHOOSE ONE FOR EACH KEY"
+                               Style="{StaticResource Text.SectionLabel}" />
+                </Border>
+
+                <DataGrid ItemsSource="{Binding Conflicts}" RowHeight="30" MaxHeight="170">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="KEY" Binding="{Binding Path}" Width="*">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Mono}">
+                                    <Setter Property="ToolTip" Value="{Binding Path}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="WAS" Binding="{Binding BaseDisplay}" Width="200">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Mono}">
+                                    <Setter Property="ToolTip" Value="{Binding BaseDisplay}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="MINE" Binding="{Binding MineDisplay}" Width="200">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Mono}">
+                                    <Setter Property="ToolTip" Value="{Binding MineDisplay}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="AT THE SOURCE NOW" Binding="{Binding TheirsDisplay}" Width="200">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Mono}">
+                                    <Setter Property="ToolTip" Value="{Binding TheirsDisplay}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTemplateColumn Header="" Width="190">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource Button.Small}" Content="Keep mine"
+                                                ToolTip="Put your value over what the source holds now. It joins the queued changes below."
+                                                Command="{Binding DataContext.KeepMineCommand,
+                                                          RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}" />
+                                        <Button Style="{StaticResource Button.Small}" Content="Keep theirs" Margin="4,0,0,0"
+                                                ToolTip="Leave what the source holds now, and give up your change to this key."
+                                                Command="{Binding DataContext.KeepTheirsCommand,
+                                                          RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
         </Border>
 
         <!-- Action bar: the typed confirmation, then the one button that leaves this machine. -->

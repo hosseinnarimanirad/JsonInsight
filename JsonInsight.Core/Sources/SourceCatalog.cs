@@ -21,15 +21,16 @@ public static class SourceCatalog
     public const int MaxActive = 4;
 
     /// <summary>
-    /// Every source there is to read — one definition per environment that has one configured, ticked
-    /// or not, in environment order.
+    /// The sources this project works with — one definition per environment that is ticked <b>ON</b>
+    /// and has a source configured, in environment order, capped at <see cref="MaxActive"/>.
     ///
     /// <para>
-    /// Loading and comparing used to be the same list, which made <b>ON</b> mean two things at once:
-    /// "compare this" and "read this at all". The second is not a choice worth making — reading a
-    /// fifth environment costs one request and makes it available to the Tier editor and the Text
-    /// diff without a trip back to the Sources tab to re-tick something. What ON still decides is the
-    /// comparison, which is capped because the grid is: see <see cref="Compared"/>.
+    /// <b>ON</b> means one thing: this source is part of the work. A source that is not ticked is not
+    /// read and appears on no tab — not as a grid column, and not in the Tier editor's or the Text
+    /// diff's picker either. For a while every configured source was read and only the grid followed
+    /// the tick, which let a fifth environment be opened in the Tier editor without unticking one of
+    /// the four; it also meant unticking a source left it sitting in every picker, which read as the
+    /// tick not having worked.
     /// </para>
     /// </summary>
     public static (TiersConfig Config, IReadOnlyList<string> Problems) Build(VaultSettings settings, TiersConfig seed)
@@ -48,9 +49,22 @@ public static class SourceCatalog
 
         // Environment order rather than the order they were ticked, so the columns and the pickers
         // always read dev, test/qa, stage, beta, prod.
+        var ticked = settings.ActiveSources
+            .Select(SourceEnvironmentExtensions.ParseId)
+            .Where(e => e is not null)
+            .Select(e => e!.Value)
+            .ToHashSet();
+
         var definitions = new List<TierDefinition>();
-        foreach (var environment in SourceEnvironmentExtensions.All)
+        foreach (var environment in SourceEnvironmentExtensions.All.Where(ticked.Contains))
         {
+            // The Sources tab refuses a fifth tick where it is made; this is the same cap for a
+            // settings file edited by hand.
+            if (definitions.Count == MaxActive)
+            {
+                break;
+            }
+
             if (settings.Connections.TryGetValue(environment.Id(), out var connection) && IsConfigured(connection))
             {
                 definitions.Add(ToDefinition(environment, connection));
@@ -67,8 +81,8 @@ public static class SourceCatalog
     }
 
     /// <summary>
-    /// Which of the built sources are the columns the All tiers grid compares — the ticked ones, in
-    /// environment order, capped at <see cref="MaxActive"/>.
+    /// Which of the built sources are the columns the All tiers grid compares. <see cref="Build"/>
+    /// already keeps only the ticked ones, so with an active set saved this is all of them.
     ///
     /// <para>
     /// Empty when no active set has been saved, meaning "all of them": that is the pre-Sources-tab

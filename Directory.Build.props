@@ -8,34 +8,37 @@
     version behind the other is not a thing anyone wants to have to reason about. This file versions
     both executables, both file-version resources and the release artifacts together.
 
-    The number itself is not written here. It used to be - a hand-edited 1.0.0 - and a hand-edited
-    version is wrong from the first commit after somebody edits it: every build between two bumps
-    claims to be the release, so a bug report saying "1.0.0" names about forty different builds.
+    The last number is not written here. A hand-edited 1.0.0 is wrong from the first commit after
+    somebody edits it: every build between two bumps claims to be the release, so a bug report
+    saying "1.0.0" names about forty different builds.
 
-    MinVer derives it instead, from git, at build time:
+    So the version is MAJOR.MINOR.COMMITS:
 
-        at tag v1.2.0 ........................ 1.2.0
-        3 commits past v1.2.0 ................ 1.2.1-alpha.0.3
-        no tag yet, 13 commits ............... 1.0.0-alpha.0.13   (see MinVerMinimumMajorMinor)
+        MAJOR.MINOR .... VersionMajorMinor below, raised by hand for a release line
+        COMMITS ........ the number of git commits, read at build time by SetVersionFromGit
 
-    So the version moves on its own with every commit, sorts correctly as SemVer, and a release is
-    made by tagging rather than by editing a file - which is also what makes `git tag v1.2.0` and the
-    GitHub release built from it agree with what the binary reports. The build stays deterministic:
-    the same commit always produces the same version, which is the property a build number stamped
-    from the clock would throw away.
+        25 commits, VersionMajorMinor 1.0 ..... 1.0.25
+        the next commit ....................... 1.0.26
+        no git, or a source zip ............... 1.0.0
 
-    MinVer sets Version, PackageVersion, AssemblyVersion, FileVersion and
-    AssemblyInformationalVersion. AppVersion.cs reads the last of those back for the UI.
+    It moves on its own with every commit and stays deterministic: the same commit always builds
+    as the same version on every machine, which a number stamped from the clock or from a counter
+    file would throw away. Rebuilding without committing keeps the number. The count is of the
+    whole history and is not reset when VersionMajorMinor is raised; a shallow clone counts short,
+    so a CI build needs the full history.
+
+    This replaced MinVer, which derived 1.0.0-alpha.0.N from the nearest v* tag. No tag was ever
+    cut, so every build read as an alpha of a release that did not exist.
+
+    AppVersion.cs reads AssemblyInformationalVersion back for the UI.
   -->
   <PropertyGroup>
-    <!-- Tags are v-prefixed: `git tag v1.2.0`, not `git tag 1.2.0`. GitHub's release UI defaults to
-         the same convention, so the tag, the release and the binary all read alike. -->
-    <MinVerTagPrefix>v</MinVerTagPrefix>
+    <!-- The release line. The third number is the commit count; see the note above. -->
+    <VersionMajorMinor>1.0</VersionMajorMinor>
 
-    <!-- The floor before the first tag exists. Without it an untagged repository builds as
-         0.0.0-alpha.N, which reads as pre-1.0 software rather than as "1.0 has not been cut yet".
-         Raise it in step with the release line; it is ignored once a higher tag exists. -->
-    <MinVerMinimumMajorMinor>1.0</MinVerMinimumMajorMinor>
+    <!-- The SDK would append +<commit hash> to the informational version. The header shows that
+         string, and the commit count already says which build this is. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 
     <Product>JsonInsight</Product>
     <Authors>Hossein Narimani Rad</Authors>
@@ -46,10 +49,32 @@
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- PrivateAssets="all": a build-time task, never a runtime dependency and never flowed to
-         anything referencing these projects. -->
-    <PackageReference Include="MinVer" Version="6.1.0" PrivateAssets="all" />
-  </ItemGroup>
+  <!--
+    Before GetAssemblyVersion, which is where the SDK turns Version into the assembly attributes.
+    A failing or missing git is not a build error: the count falls back to 0.
+  -->
+  <Target Name="SetVersionFromGit" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo">
+    <Exec Command="git rev-list --count HEAD"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low"
+          IgnoreExitCode="true"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitCommitCount" />
+      <Output TaskParameter="ExitCode" PropertyName="_GitCommitCountExit" />
+    </Exec>
+
+    <PropertyGroup>
+      <_GitCommitCount>$(_GitCommitCount.Trim())</_GitCommitCount>
+      <_GitCommitCount Condition="'$(_GitCommitCountExit)' != '0' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_GitCommitCount)', '^\d+$'))">0</_GitCommitCount>
+
+      <Version>$(VersionMajorMinor).$(_GitCommitCount)</Version>
+      <PackageVersion>$(Version)</PackageVersion>
+      <AssemblyVersion>$(VersionMajorMinor).0.0</AssemblyVersion>
+      <FileVersion>$(Version).0</FileVersion>
+      <InformationalVersion>$(Version)</InformationalVersion>
+    </PropertyGroup>
+  </Target>
 
 </Project>

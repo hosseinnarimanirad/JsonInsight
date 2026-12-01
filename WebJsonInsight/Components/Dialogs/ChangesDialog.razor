@@ -42,7 +42,19 @@
                     <span>@(Vm.Push?.Busy == true ? "Reading…" : Vm.CheckLabel)</span>
                 </button>
 
-                <button class="btn btn-small" disabled="@(Vm.Push?.Busy == true || Vm.Changes.Count == 0)"
+                @* Only while it is the way forward: the source has moved since this tier was read.
+                   It reads the source again and re-applies the changes on what it holds now. *@
+                @if (Vm.CanUpdate || Vm.Updating)
+                {
+                    <button class="btn btn-small btn-primary" disabled="@(!Vm.CanUpdate)"
+                            @onclick="() => Vm.UpdateKeepingCommand.ExecuteAsync(null)"
+                            title="Read this source again and keep your unsaved changes on top of what it holds now. A change to a key the newer version did not touch is kept; a key changed on both sides is listed for you to choose. Nothing is sent.">
+                        <Icon Name="@(Vm.Updating ? "refresh" : "pull")" Size="12" Class="@(Vm.Updating ? "spinning" : "")" />
+                        <span>@(Vm.Updating ? "Reading…" : Vm.UpdateLabel)</span>
+                    </button>
+                }
+
+                <button class="btn btn-small" disabled="@(Vm.Push?.Busy == true || (Vm.Changes.Count == 0 && !Vm.HasConflicts))"
                         @onclick="() => Vm.DiscardTierCommand.Execute(null)"
                         title="Take this tier back to what its source last handed over.">Discard this tier's changes</button>
 
@@ -79,6 +91,48 @@
             @foreach (var line in Vm.PushReport)
             {
                 <div class="push-note">@line</div>
+            }
+
+            @* Keys changed both here and at the source. Above the queued changes because they are
+               decided first: none of them is in the document yet, and the push is off until each one
+               has been given to one side or the other. *@
+            @if (Vm.HasConflicts)
+            {
+                <div class="card card-flush changes-list conflicts-list">
+                    <div class="card-head"><span class="section-label">CHANGED ON BOTH SIDES — CHOOSE ONE FOR EACH KEY</span></div>
+                    <div class="grid-scroll">
+                        <table class="grid">
+                            <thead>
+                                <tr>
+                                    <th class="col-path">KEY</th>
+                                    <th class="col-tier">WAS</th>
+                                    <th class="col-tier">MINE</th>
+                                    <th class="col-tier">AT THE SOURCE NOW</th>
+                                    <th style="width:200px"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var conflict in Vm.Conflicts)
+                                {
+                                    <tr @key="@($"conflict|{conflict.TierId}|{conflict.Path}")">
+                                        <td class="col-path"><span class="path-label">@conflict.Path</span></td>
+                                        <td class="col-tier @SecretClass(conflict)">@conflict.BaseDisplay</td>
+                                        <td class="col-tier @SecretClass(conflict)">@conflict.MineDisplay</td>
+                                        <td class="col-tier @SecretClass(conflict)">@conflict.TheirsDisplay</td>
+                                        <td>
+                                            <button class="btn btn-small" disabled="@(Vm.Push?.Busy == true)"
+                                                    @onclick="() => Vm.KeepMineCommand.Execute(conflict)"
+                                                    title="Put your value over what the source holds now. It joins the queued changes below.">Keep mine</button>
+                                            <button class="btn btn-small" disabled="@(Vm.Push?.Busy == true)"
+                                                    @onclick="() => Vm.KeepTheirsCommand.Execute(conflict)"
+                                                    title="Leave what the source holds now, and give up your change to this key.">Keep theirs</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             }
 
             <div class="card card-flush changes-list">
@@ -157,7 +211,7 @@
                 Type <strong>@Vm.Tier?.Id</strong> to confirm
             </label>
             <input id="push-confirm" class="field" type="text" autocomplete="off"
-                   disabled="@(Vm.Push is not { CanConfirm: true })"
+                   disabled="@(Vm.Push is not { CanConfirm: true } || Vm.HasConflicts)"
                    value="@Vm.Push?.ConfirmText"
                    @oninput="e => { if (Vm.Push is { } p) p.ConfirmText = e.Value?.ToString() ?? string.Empty; }" />
         </div>
@@ -168,7 +222,9 @@
 
         <button class="btn btn-danger" disabled="@(!Vm.CanPushNow)"
                 @onclick="() => Vm.PushCommand.ExecuteAsync(null)"
-                title="@(Vm.Push is { IsStale: true } stale
+                title="@(Vm.HasConflicts
+                           ? "Some keys were changed both here and at the source. Choose for each one first."
+                           : Vm.Push is { IsStale: true } stale
                            ? stale.Stale
                            : "Write it. The payload is re-parsed before it leaves, the write carries the version read a moment ago as a check-and-set, and the result is read back and compared.")">
             <Icon Name="push" Size="13" />
@@ -202,7 +258,7 @@
     }
 
     private void ObserveAll() =>
-        Observe(Vm, Vm.Changes, Vm.Warnings, Vm.Tiers, Vm.PushReport, Vm.Push, Vm.Push?.Lines, Vm.Push?.Notes);
+        Observe(Vm, Vm.Changes, Vm.Conflicts, Vm.Warnings, Vm.Tiers, Vm.PushReport, Vm.Push, Vm.Push?.Lines, Vm.Push?.Notes);
 
     protected override void Disposing() => Vm.PropertyChanged -= OnVmChanged;
 
@@ -220,6 +276,9 @@
 
     private static string SecretClass(ChangeRowVm change) =>
         change.Class == JsonInsight.Model.ValueClass.Secret ? "cell-secret" : string.Empty;
+
+    private static string SecretClass(ConflictRowVm conflict) =>
+        conflict.Class == JsonInsight.Model.ValueClass.Secret ? "cell-secret" : string.Empty;
 
     // No rows means one of three different things, and this is the one screen where saying the wrong
     // one would be read as permission to stop: nothing may be pushed, the check has not run, or it

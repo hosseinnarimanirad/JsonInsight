@@ -164,6 +164,42 @@ public sealed class WritePathTests : TestContext
         Assert.Contains(page.FindAll("button"), b => b.TextContent.Contains("Discard this tier's changes", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// dev read again after somebody else changed the same key: the window lists it with both
+    /// values, keeps the push off, and settles it from the row.
+    /// </summary>
+    [Fact]
+    public void A_key_changed_on_both_sides_is_listed_for_a_choice_above_the_queued_changes()
+    {
+        var (main, _) = Seeded();
+        EditDev(main);
+
+        var theirs = Fixtures.Dev.Root.DeepClone();
+        theirs["PaymentSettings"]!["Hub"]!["Timeout"] = 111;
+        main.AdoptDocument(Fixtures.AsTier("dev", 13, theirs.ToJsonString()));
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+
+        var page = RenderComponent<ChangesDialog>(p => p
+            .Add(c => c.Vm, changes)
+            .Add(c => c.OnClose, () => { }));
+
+        var markup = page.Markup;
+        var conflicts = markup.IndexOf("CHANGED ON BOTH SIDES", StringComparison.Ordinal);
+        var queued = markup.IndexOf("QUEUED CHANGES", StringComparison.Ordinal);
+
+        Assert.True(conflicts >= 0 && queued > conflicts, "The conflicts should sit above the queued changes.");
+        Assert.Contains("999", markup, StringComparison.Ordinal);
+        Assert.Contains("111", markup, StringComparison.Ordinal);
+        Assert.False(changes.CanPushNow);
+
+        page.FindAll("button").Single(b => b.TextContent.Trim() == "Keep mine").Click();
+
+        Assert.DoesNotContain("CHANGED ON BOTH SIDES", page.Markup, StringComparison.Ordinal);
+        Assert.Contains(changes.Changes, c => c.Path == "PaymentSettings:Hub:Timeout");
+        Assert.Equal("999", main.Documents.First(d => d.Id == "dev").Flat.Find("PaymentSettings:Hub:Timeout")!.Value);
+    }
+
     /// <summary>The confirmation is the tier's own name, and nothing else will do.</summary>
     [Theory]
     [InlineData("", false)]

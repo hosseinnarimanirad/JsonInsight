@@ -307,12 +307,19 @@ public sealed class SourcesTabTests
             Address = "https://vault.example.com",
             Token = "hvs.example",
             SecretPath = "kv/app/stage/resources/config/ui.json",
+            Active = true,
         };
 
         Assert.False(row.CanLoad);
 
         row.TestPassed = true;
         Assert.True(row.CanLoad);
+
+        // Not without the tick: Load shows the source on the other tabs, and an unticked source is
+        // on none of them.
+        row.Active = false;
+        Assert.False(row.CanLoad);
+        row.Active = true;
 
         row.Busy = true;
         Assert.False(row.CanLoad);

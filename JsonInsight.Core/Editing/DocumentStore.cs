@@ -5,6 +5,34 @@ using JsonInsight.Promote;
 
 namespace JsonInsight.Editing;
 
+/// <summary>What <see cref="DocumentStore.Rebase"/> did with one tier's unsaved edits.</summary>
+/// <param name="From">The copy the edits were made on — <c>Vault v34</c>, or <c>file</c>.</param>
+/// <param name="To">The copy they are on now.</param>
+public sealed record RebaseOutcome(string TierId, string From, string To, int Kept, int AlreadyThere, int Conflicts)
+{
+    /// <summary>One sentence for the status line and the log.</summary>
+    public string Summary
+    {
+        get
+        {
+            var where = From.Equals(To, StringComparison.Ordinal) ? $"re-read ({To})" : $"{From} → {To}";
+            var parts = new List<string> { $"{Kept} unsaved change(s) kept" };
+
+            if (AlreadyThere > 0)
+            {
+                parts.Add($"{AlreadyThere} already there");
+            }
+
+            if (Conflicts > 0)
+            {
+                parts.Add($"{Conflicts} changed on both sides — choose in Pending changes");
+            }
+
+            return $"{TierId} {where}: {string.Join(", ", parts)}.";
+        }
+    }
+}
+
 /// <summary>
 /// The app's in-memory documents: one <see cref="DocumentEditor"/> per tier, held for as long as the
 /// tier is loaded.
@@ -39,6 +67,12 @@ public sealed class DocumentStore
     /// </summary>
     private readonly HashSet<string> _dirty = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Per tier, the paths changed both here and at the source that nobody has chosen between yet.
+    /// See <see cref="Rebase"/>. A tier with any of these may not be pushed.
+    /// </summary>
+    private readonly Dictionary<string, List<RebaseConflict>> _conflicts = new(StringComparer.OrdinalIgnoreCase);
+
     public DocumentStore(Flattener flattener) => _flattener = flattener;
 
     /// <summary>The editor for this tier, created on first use.</summary>
@@ -58,14 +92,141 @@ public sealed class DocumentStore
     public DocumentEditor? Find(string tierId) =>
         _editors.TryGetValue(tierId, out var editor) ? editor : null;
 
-    /// <summary>Whether this tier holds unsaved changes. A tier never opened for editing holds none.</summary>
-    public bool IsModified(string tierId) => Find(tierId)?.IsModified == true;
+    /// <summary>
+    /// Whether this tier holds anything unsaved: an edit, or a conflict still waiting for a choice. A
+    /// tier never opened for editing holds neither.
+    ///
+    /// <para>
+    /// An open conflict counts even when the working tree matches the source, which is what it does
+    /// while every one of this tier's edits is in conflict: the edit is not in the tree, but it has
+    /// not been given up either, and a tier that read as clean would let it vanish unasked.
+    /// </para>
+    /// </summary>
+    public bool IsModified(string tierId) => Find(tierId)?.IsModified == true || HasConflicts(tierId);
 
     /// <summary>Every tier holding unsaved changes, in the order the editors were opened.</summary>
     public IReadOnlyList<string> ModifiedTiers =>
-        _editors.Where(pair => pair.Value.IsModified).Select(pair => pair.Key).ToList();
+        _editors.Where(pair => pair.Value.IsModified || HasConflicts(pair.Key)).Select(pair => pair.Key).ToList();
 
-    public bool HasUnsavedChanges => _editors.Values.Any(editor => editor.IsModified);
+    public bool HasUnsavedChanges => ModifiedTiers.Count > 0;
+
+    /// <summary>The conflicts still open on this tier, in path order. Empty for most tiers, always.</summary>
+    public IReadOnlyList<RebaseConflict> Conflicts(string tierId) =>
+        _conflicts.TryGetValue(tierId, out var open) ? open : [];
+
+    public bool HasConflicts(string tierId) => Conflicts(tierId).Count > 0;
+
+    /// <summary>
+    /// Carries this tier's unsaved edits over to a freshly read copy of it, instead of dropping them.
+    ///
+    /// <para>
+    /// A fresh read used to cost every edit made against the copy it replaced — on a pull, on a
+    /// per-source load, and above all at the push screen, where finding that somebody had uploaded a
+    /// newer version meant pulling, losing the work, and redoing it by hand. The edits are re-applied
+    /// key by key now (see <see cref="DocumentRebaser"/>): whatever the newer version did not touch is
+    /// kept, and a key changed on both sides becomes a conflict to choose between rather than a
+    /// silent win for either.
+    /// </para>
+    ///
+    /// <para>
+    /// The undo history does not come across. It described trees built on the old version, and
+    /// stepping back into one of those would put the old version's values over the new one's.
+    /// </para>
+    /// </summary>
+    /// <returns>What was carried over, or null when this tier had nothing unsaved.</returns>
+    public RebaseOutcome? Rebase(TierDocument fresh)
+    {
+        if (Find(fresh.Id) is not { } old || !IsModified(fresh.Id))
+        {
+            Drop(fresh.Id);
+            return null;
+        }
+
+        // A conflict nobody has decided is still an edit of mine: its value goes back into the tree
+        // the merge reads as "mine", and the path is named so the merge keeps asking about it.
+        var open = Conflicts(fresh.Id);
+        foreach (var conflict in open)
+        {
+            try
+            {
+                old.Put(conflict.Path, conflict.Mine);
+            }
+            catch (InvalidOperationException)
+            {
+                // The path no longer resolves in the tree it was recorded against. The merge below
+                // decides from what is there.
+            }
+        }
+
+        var result = DocumentRebaser.Rebase(
+            old.Original,
+            old.Working,
+            fresh.Root,
+            open.Select(c => c.Path).ToHashSet(StringComparer.Ordinal));
+
+        var outcome = new RebaseOutcome(
+            fresh.Id,
+            old.Document.SourceBadge,
+            fresh.SourceBadge,
+            result.Kept.Count,
+            result.AlreadyThere.Count,
+            result.Conflicts.Count);
+
+        var editor = new DocumentEditor(fresh, result.Merged);
+
+        Drop(fresh.Id);
+
+        if (!editor.IsModified && result.Conflicts.Count == 0)
+        {
+            // Everything this tier had changed is already in the newer version. Nothing is unsaved.
+            return outcome;
+        }
+
+        _editors[fresh.Id] = editor;
+        _dirty.Add(fresh.Id);
+
+        if (result.Conflicts.Count > 0)
+        {
+            _conflicts[fresh.Id] = [.. result.Conflicts.OrderBy(c => c.Path, StringComparer.Ordinal)];
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// Settles one conflict. Keeping mine puts the edit made here over what the source holds, as an
+    /// ordinary undoable edit; keeping theirs leaves the tree as it is and gives the edit up.
+    /// </summary>
+    public void Resolve(string tierId, string path, bool keepMine)
+    {
+        if (!_conflicts.TryGetValue(tierId, out var open) ||
+            open.FirstOrDefault(c => c.Path.Equals(path, StringComparison.Ordinal)) is not { } conflict)
+        {
+            return;
+        }
+
+        if (keepMine && Find(tierId) is { } editor)
+        {
+            editor.Put(conflict.Path, conflict.Mine);
+        }
+
+        open.Remove(conflict);
+        if (open.Count == 0)
+        {
+            _conflicts.Remove(tierId);
+        }
+
+        MarkEdited(tierId);
+    }
+
+    /// <summary>Gives up every edit still in conflict on this tier — what discarding the tier's changes means for them.</summary>
+    public void ClearConflicts(string tierId)
+    {
+        if (_conflicts.Remove(tierId))
+        {
+            MarkEdited(tierId);
+        }
+    }
 
     /// <summary>Records that a tier's editor has moved, so the next materialize re-flattens it.</summary>
     public void MarkEdited(string tierId) => _dirty.Add(tierId);
@@ -207,11 +368,13 @@ public sealed class DocumentStore
     {
         _editors.Remove(tierId);
         _dirty.Remove(tierId);
+        _conflicts.Remove(tierId);
     }
 
     public void Clear()
     {
         _editors.Clear();
         _dirty.Clear();
+        _conflicts.Clear();
     }
 }

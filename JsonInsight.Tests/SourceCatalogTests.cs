@@ -67,17 +67,11 @@ public sealed class SourceCatalogTests
     }
 
     /// <summary>
-    /// Everything configured is read; the cap belongs to the grid, not to the read.
-    ///
-    /// <para>
-    /// Loading and comparing used to be one list, so ON meant both "compare this" and "read this at
-    /// all" — and a fifth environment could not be opened in the Tier editor without unticking one of
-    /// the four. Reading it costs one request. Only the comparison is capped, because only the grid
-    /// is four columns wide.
-    /// </para>
+    /// Only what is ticked is read, and at most four of them. The Sources tab refuses a fifth tick
+    /// where it is made; this is the same cap for a settings file edited by hand.
     /// </summary>
     [Fact]
-    public void Every_configured_source_is_read_and_only_the_comparison_is_capped()
+    public void Only_ticked_sources_are_read_and_at_most_four()
     {
         var settings = new VaultSettings { ActiveSources = ["dev", "test-qa", "stage", "beta", "prod"] };
 
@@ -88,17 +82,20 @@ public sealed class SourceCatalogTests
 
         var (config, problems) = SourceCatalog.Build(settings, Seed());
 
-        Assert.Equal(5, config.Tiers.Count);
         Assert.Empty(problems);
 
-        // Four columns, in environment order rather than the order they were ticked.
-        var compared = SourceCatalog.Compared(settings, config);
-        Assert.Equal(["dev", "test-qa", "stage", "beta"], compared);
+        // Four, in environment order rather than the order they were ticked.
+        Assert.Equal(["dev", "test-qa", "stage", "beta"], config.Tiers.Select(t => t.Id));
+        Assert.Equal(["dev", "test-qa", "stage", "beta"], SourceCatalog.Compared(settings, config));
     }
 
-    /// <summary>A source nobody ticked is still read — it is simply not one of the compared columns.</summary>
+    /// <summary>
+    /// A source nobody ticked is not read at all, so it is on no tab — not a grid column, and not in
+    /// the Tier editor's or the Text diff's picker. It used to be read and offered in those pickers,
+    /// which made unticking a source look as though it had not worked.
+    /// </summary>
     [Fact]
-    public void A_configured_source_that_is_not_ticked_is_read_but_not_compared()
+    public void A_configured_source_that_is_not_ticked_is_not_read()
     {
         var settings = new VaultSettings
         {
@@ -113,7 +110,7 @@ public sealed class SourceCatalogTests
         var (config, problems) = SourceCatalog.Build(settings, Seed());
 
         Assert.Empty(problems);
-        Assert.Equal(["stage", "prod"], config.Tiers.Select(t => t.Id));
+        Assert.Equal(["stage"], config.Tiers.Select(t => t.Id));
         Assert.Equal(["stage"], SourceCatalog.Compared(settings, config));
     }
 

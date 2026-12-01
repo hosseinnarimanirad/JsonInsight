@@ -172,9 +172,9 @@ public sealed partial class MainVm : ObservableObject
     /// and the case a seeded test runs in.
     ///
     /// <para>
-    /// <see cref="Documents"/> is wider than this on purpose. Everything configured is read, so the
-    /// Tier editor and the Text diff can reach a fifth environment without a trip back to the Sources
-    /// tab; the cap belongs to the grid, which is four columns wide, not to the read.
+    /// With an active set saved, this and <see cref="Documents"/> name the same sources: only what is
+    /// ticked is read — see <see cref="SourceCatalog.Build"/>. They can differ for a seeded test, and
+    /// for a source loaded from its row before Apply has rebuilt the tabs.
     /// </para>
     /// </summary>
     public IReadOnlyList<string> Compared { get; private set; } = [];
@@ -244,10 +244,19 @@ public sealed partial class MainVm : ObservableObject
         {
             var tiers = Store.ModifiedTiers;
 
-            return tiers.Count == 0
-                ? "Nothing has been changed yet. Edits made here are held in memory until you push them."
-                : $"Review and write the unsaved changes on {string.Join(", ", tiers)}. " +
-                  "Each tier is confirmed against what its source holds at that moment.";
+            if (tiers.Count == 0)
+            {
+                return "Nothing has been changed yet. Edits made here are held in memory until you push them.";
+            }
+
+            var undecided = tiers.Where(Store.HasConflicts).ToList();
+
+            return $"Review and write the unsaved changes on {string.Join(", ", tiers)}. " +
+                   "Each tier is confirmed against what its source holds at that moment." +
+                   (undecided.Count == 0
+                       ? string.Empty
+                       : $" {string.Join(", ", undecided)} {(undecided.Count == 1 ? "has" : "have")} keys " +
+                         "changed both here and at the source, waiting for a choice.");
         }
     }
 
@@ -687,18 +696,36 @@ public sealed partial class MainVm : ObservableObject
         }
 
         // A tier that has just been read again is a tier whose in-memory edits were made against a
-        // document that no longer exists. Keeping them would mean editing one tree while showing
-        // another — which is why the Pull button asks before it gets this far.
-        foreach (var document in report.Documents)
+        // document that no longer exists. They are carried over to the one that does — see
+        // DocumentStore.Rebase — rather than dropped, which is what a pull used to cost.
+        var carried = CarryEditsOver(report.Documents);
+
+        // A tier that could not be read this time, and holds unsaved edits, keeps the document those
+        // edits were made on. Replacing it with an UNAVAILABLE column would leave the edits in the
+        // store with nothing on screen to show or push them, for as long as the source stayed down.
+        var documents = report.Documents.ToList();
+        var unavailable = report.Unavailable.ToList();
+
+        foreach (var missing in report.Unavailable.Where(u => Store.IsModified(u.Id)))
         {
-            Store.Drop(document.Id);
+            if (Documents.FirstOrDefault(d => d.Id.Equals(missing.Id, StringComparison.OrdinalIgnoreCase)) is not { } held)
+            {
+                continue;
+            }
+
+            documents.Add(held);
+            unavailable.Remove(missing);
+            carried.Add($"{missing.Id} could not be read again, so it still shows {held.SourceBadge} " +
+                        "with its unsaved changes.");
         }
 
         // Everything on screen now describes these settings, which is what the next save compares
         // against to work out which sources actually moved. See AdoptSavedSourcesAsync.
         _readWith = settings;
 
-        BuildTabs(report.Documents, report.Unavailable);
+        BuildTabs(InCatalogOrder(Published(documents)), unavailable);
+
+        Announce(carried);
 
         foreach (var problem in settingsProblems)
         {
@@ -744,8 +771,8 @@ public sealed partial class MainVm : ObservableObject
     ///
     /// <para>
     /// Deliberately not a re-read of everything. A source nobody touched keeps the document it already
-    /// had, unsaved edits included: unticking prod costs no request at all, and adding one local file
-    /// reads exactly that file. Only a source that is new to the catalog, or that now points somewhere
+    /// had, unsaved edits included: unticking prod costs no request at all — it leaves every tab —
+    /// and adding one local file reads exactly that file. Only a source that is new to the catalog, or that now points somewhere
     /// else, is read again — and it is those, plus any source that has left the catalog entirely,
     /// whose in-memory edits cannot survive, which is what <paramref name="discardEdits"/> is about.
     /// </para>
@@ -1008,13 +1035,14 @@ public sealed partial class MainVm : ObservableObject
     /// <para>
     /// The document is merged in the catalog's order rather than appended, so loading dev after prod
     /// does not put dev in the last column. Like Pull, this rebuilds the Tier editor around the new
-    /// document set — an in-progress edit does not survive either of them.
+    /// document set. Unsaved edits on the adopted tier are carried over to the new copy.
     /// </para>
     /// </summary>
-    public void AdoptDocument(TierDocument document)
+    /// <returns>What happened to that tier's unsaved edits, or null when it had none.</returns>
+    public RebaseOutcome? AdoptDocument(TierDocument document)
     {
-        // Freshly read, so anything edited against the copy it replaces no longer describes it.
-        Store.Drop(document.Id);
+        // Freshly read, so anything edited against the copy it replaces is carried over to this one.
+        var outcome = Store.Rebase(document);
 
         var merged = Documents.ToList();
         var at = merged.FindIndex(d => d.Id.Equals(document.Id, StringComparison.OrdinalIgnoreCase));
@@ -1028,23 +1056,68 @@ public sealed partial class MainVm : ObservableObject
             merged.Add(document);
         }
 
-        if (_tiersConfig is not null)
-        {
-            var order = _tiersConfig.Tiers
-                .Select((tier, index) => (tier.Id, index))
-                .ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.OrdinalIgnoreCase);
-
-            merged = merged
-                .OrderBy(d => order.TryGetValue(d.Id, out var index) ? index : int.MaxValue)
-                .ToList();
-        }
-
         // It loaded, so whatever it was previously unavailable for no longer applies.
         var unavailable = Unavailable
             .Where(u => !u.Id.Equals(document.Id, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        BuildTabs(merged, unavailable);
+        BuildTabs(InCatalogOrder(Published(merged)), unavailable);
+
+        if (outcome is not null)
+        {
+            Announce([outcome.Summary]);
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// What the last fresh read did with unsaved edits, one line per tier that had any. Empty when
+    /// nothing was unsaved. The Pull report shows it under the per-tier lines.
+    /// </summary>
+    public IReadOnlyList<string> CarriedOver { get; private set; } = [];
+
+    /// <summary>Re-applies each tier's unsaved edits onto its freshly read copy, and says what came of it.</summary>
+    private List<string> CarryEditsOver(IEnumerable<TierDocument> fresh) =>
+        fresh.Select(Store.Rebase)
+            .Where(outcome => outcome is not null)
+            .Select(outcome => outcome!.Summary)
+            .ToList();
+
+    /// <summary>
+    /// The documents with whatever the store holds for them published in: a tier whose edits were
+    /// just carried over has to arrive on the tabs already showing them, or the grid would show the
+    /// source's values beside a Push button that says there is something to push.
+    /// </summary>
+    private IReadOnlyList<TierDocument> Published(IReadOnlyList<TierDocument> documents) =>
+        Store.Materialize(documents) ?? documents;
+
+    /// <summary>Sources-tab order, so a document merged in does not land in the last column.</summary>
+    private IReadOnlyList<TierDocument> InCatalogOrder(IReadOnlyList<TierDocument> documents)
+    {
+        if (_tiersConfig is null)
+        {
+            return documents;
+        }
+
+        var order = _tiersConfig.Tiers
+            .Select((tier, index) => (tier.Id, index))
+            .ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.OrdinalIgnoreCase);
+
+        return documents
+            .OrderBy(d => order.TryGetValue(d.Id, out var index) ? index : int.MaxValue)
+            .ToList();
+    }
+
+    /// <summary>Records what was carried over, and logs it: it is the one outcome of a read that is about the user's own work.</summary>
+    private void Announce(IReadOnlyList<string> carried)
+    {
+        CarriedOver = carried;
+
+        foreach (var line in carried)
+        {
+            Log.Info(line);
+        }
     }
 
     /// <summary>

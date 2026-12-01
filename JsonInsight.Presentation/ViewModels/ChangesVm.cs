@@ -7,6 +7,7 @@ using JsonInsight.Editing;
 using JsonInsight.Model;
 using JsonInsight.Promote;
 using JsonInsight.Sources;
+using JsonInsight.Vault;
 using ValueClass = JsonInsight.Model.ValueClass;
 
 namespace JsonInsight.ViewModels;
@@ -43,6 +44,62 @@ public sealed class ChangeRowVm
     /// <summary>Secrets are described, never shown — the same rule the batch editor follows.</summary>
     private string Describe(string value) =>
         Class == ValueClass.Secret ? SecretMasker.Describe(value) : value;
+}
+
+/// <summary>
+/// One key changed both here and at the source, waiting for somebody to say which side stands. See
+/// <see cref="DocumentStore.Rebase"/>.
+/// </summary>
+public sealed class ConflictRowVm
+{
+    public required string Path { get; init; }
+
+    public required string TierId { get; init; }
+
+    public required ValueClass Class { get; init; }
+
+    /// <summary>Canonical JSON text on each side, or null where that side does not hold the key.</summary>
+    public required string? Base { get; init; }
+
+    public required string? Mine { get; init; }
+
+    public required string? Theirs { get; init; }
+
+    public string BaseDisplay => Describe(Base, "(absent)");
+
+    public string MineDisplay => Describe(Mine, "(removed)");
+
+    public string TheirsDisplay => Describe(Theirs, "(removed)");
+
+    /// <summary>
+    /// A secret is described, never shown — and so is a whole section or array, which is said by its
+    /// size: it may hold a secret of its own, and its JSON does not fit a cell either way.
+    /// </summary>
+    private string Describe(string? value, string absent)
+    {
+        if (value is null)
+        {
+            return absent;
+        }
+
+        try
+        {
+            switch (JsonNode.Parse(value))
+            {
+                case JsonObject section:
+                    return $"section, {section.Count} key(s)";
+
+                case JsonArray array:
+                    return $"array, {array.Count} item(s)";
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Not something this can size, so it is treated as the scalar it was stored as.
+        }
+
+        return Class == ValueClass.Secret ? SecretMasker.Describe(value) : value;
+    }
 }
 
 /// <summary>
@@ -93,6 +150,15 @@ public sealed partial class ChangesVm : ObservableObject
     public ObservableCollection<ChangeRowVm> Changes { get; } = [];
 
     /// <summary>
+    /// The selected tier's keys that were changed both here and at the source. The push is off while
+    /// there are any: each one is an edit that has neither been applied nor given up, and sending the
+    /// tier without it would be giving it up without having been asked.
+    /// </summary>
+    public ObservableCollection<ConflictRowVm> Conflicts { get; } = [];
+
+    public bool HasConflicts => Conflicts.Count > 0;
+
+    /// <summary>
     /// The push for the selected tier, or null when there is nothing it may push — no tier, no
     /// changes, or a tier marked read-only. Replaced rather than reset, because what it would send
     /// changes whenever a path is discarded, and a plan built against the previous payload must not
@@ -135,8 +201,27 @@ public sealed partial class ChangesVm : ObservableObject
     /// <summary>Names what it reads, because "Check Vault again" over a file on disk would be wrong.</summary>
     public string CheckLabel => Push is { TierIsFile: true } ? "Check file again" : "Check Vault again";
 
-    /// <summary>Whether the push button may be pressed. Every condition behind it is the push's own.</summary>
-    public bool CanPushNow => Push is { CanPush: true };
+    /// <summary>
+    /// Whether the push button may be pressed. Every condition but one is the push's own; the one
+    /// that is this window's is that no conflict is still waiting for a choice.
+    /// </summary>
+    public bool CanPushNow => Push is { CanPush: true } && !HasConflicts;
+
+    /// <summary>
+    /// Whether the way out of a refused push is on offer: the source has moved since this tier was
+    /// read, so it can be read again with the unsaved changes carried over.
+    /// </summary>
+    public bool CanUpdate => Push is { IsStale: true, Busy: false } && !Updating;
+
+    public string UpdateLabel => Push is { TierIsFile: true }
+        ? "Re-read the file and keep my changes"
+        : Push?.LiveVersion is { } version
+            ? $"Update to v{version:00} and keep my changes"
+            : "Update and keep my changes";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUpdate))]
+    private bool _updating;
 
     /// <summary>
     /// Whether this tier can go to the push screen, which is where it is confirmed against what its
@@ -154,17 +239,31 @@ public sealed partial class ChangesVm : ObservableObject
         // wrong in the one situation it exists for.
         main.PublishEdits();
 
-        foreach (var tierId in main.Store.ModifiedTiers)
+        foreach (var document in Unsaved())
         {
-            if (main.Documents.FirstOrDefault(d =>
-                    d.Id.Equals(tierId, StringComparison.OrdinalIgnoreCase)) is { } document)
-            {
-                Tiers.Add(document);
-            }
+            Tiers.Add(document);
         }
 
-        Tier = Tiers.FirstOrDefault();
+        // The tier being worked on, when it is one of them: the window opens on what the Tier editor
+        // is showing rather than on whichever tier happened to be edited first.
+        var current = main.JsonEditor?.Tier?.Id;
+
+        Tier = Tiers.FirstOrDefault(d => d.Id.Equals(current, StringComparison.OrdinalIgnoreCase))
+               ?? Tiers.FirstOrDefault();
     }
+
+    /// <summary>
+    /// Every tier holding unsaved changes, in the order the Sources tab lists them — the order every
+    /// other picker in the app uses.
+    ///
+    /// <para>
+    /// Read off the documents rather than off <see cref="DocumentStore.ModifiedTiers"/>, which answers
+    /// in the order the editors were opened: that made the list read prod, dev after editing prod
+    /// first, and the same batch read dev, prod the next day.
+    /// </para>
+    /// </summary>
+    private List<TierDocument> Unsaved() =>
+        _main.Documents.Where(d => _main.Store.IsModified(d.Id)).ToList();
 
     partial void OnTierChanged(TierDocument? value) => BuildChangeList();
 
@@ -234,7 +333,100 @@ public sealed partial class ChangesVm : ObservableObject
         OnPropertyChanged(nameof(CanCheck));
         OnPropertyChanged(nameof(CheckLabel));
         OnPropertyChanged(nameof(CanPushNow));
+        OnPropertyChanged(nameof(CanUpdate));
+        OnPropertyChanged(nameof(UpdateLabel));
+        OnPropertyChanged(nameof(HasConflicts));
         CheckAgainCommand.NotifyCanExecuteChanged();
+        UpdateKeepingCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnUpdatingChanged(bool value) => UpdateKeepingCommand.NotifyCanExecuteChanged();
+
+    /// <summary>
+    /// Reads the selected tier's source again and carries the unsaved changes over to what it holds
+    /// now — the way forward when the push was refused because somebody uploaded in between.
+    ///
+    /// <para>
+    /// It used to be: save your work somewhere, pull, lose it, and redo it by hand. The changes are
+    /// re-applied key by key instead; what the newer version did not touch is kept, and a key both
+    /// sides changed is listed above for a choice. Nothing is sent by this — the push still has to be
+    /// checked and confirmed against the version just read.
+    /// </para>
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanUpdate))]
+    private async Task UpdateKeepingAsync()
+    {
+        if (!CanUpdate || Tier is not { } tier)
+        {
+            return;
+        }
+
+        Updating = true;
+        try
+        {
+            var read = await SourceProviders.For(tier, _main.Flattener)
+                .LoadAsync(tier.Definition, VaultSettingsStore.Load().Settings)
+                .ConfigureAwait(true);
+
+            if (read.Document is not { } fresh)
+            {
+                Message = $"{tier.Id} could not be read again — {read.Problem} Nothing has changed here.";
+                return;
+            }
+
+            AdoptFresh(fresh);
+        }
+        catch (Exception ex)
+        {
+            Message = $"{tier.Id} could not be read again — {ex.Message} Nothing has changed here.";
+        }
+        finally
+        {
+            Updating = false;
+        }
+    }
+
+    /// <summary>
+    /// Puts a freshly read copy of a tier under its unsaved changes and rebuilds the window around
+    /// the result. Separate from the read so that it can be exercised without a source to read.
+    /// </summary>
+    internal void AdoptFresh(TierDocument fresh)
+    {
+        if (_main.AdoptDocument(fresh) is { } outcome)
+        {
+            PushReport.Add(outcome.Summary);
+        }
+
+        _main.Tiers?.NotifyEditsChanged();
+        Refresh();
+    }
+
+    /// <summary>Settles one conflict for the edit made here: it goes over what the source holds.</summary>
+    [RelayCommand]
+    private void KeepMine(ConflictRowVm? row) => Settle(row, keepMine: true);
+
+    /// <summary>Settles one conflict for the source: the edit made here is given up.</summary>
+    [RelayCommand]
+    private void KeepTheirs(ConflictRowVm? row) => Settle(row, keepMine: false);
+
+    private void Settle(ConflictRowVm? row, bool keepMine)
+    {
+        if (row is null || Tier is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _main.Store.Resolve(Tier.Id, row.Path, keepMine);
+        }
+        catch (Exception ex)
+        {
+            Message = $"Could not apply {row.Path}: {ex.Message}";
+            return;
+        }
+
+        AfterDiscard();
     }
 
     /// <summary>
@@ -244,7 +436,7 @@ public sealed partial class ChangesVm : ObservableObject
     [RelayCommand]
     private async Task PushAsync()
     {
-        if (Push is not { CanPush: true } push)
+        if (!CanPushNow || Push is not { } push)
         {
             return;
         }
@@ -263,13 +455,14 @@ public sealed partial class ChangesVm : ObservableObject
             PushReport.Add(note);
         }
 
-        Pushed();
+        Pushed(push.PushedTier);
     }
 
     private void BuildChangeList()
     {
         Changes.Clear();
         Warnings.Clear();
+        Conflicts.Clear();
 
         if (Tier is null || _main.Store.Find(Tier.Id) is not { } editor)
         {
@@ -298,6 +491,19 @@ public sealed partial class ChangesVm : ObservableObject
             });
         }
 
+        foreach (var conflict in _main.Store.Conflicts(Tier.Id))
+        {
+            Conflicts.Add(new ConflictRowVm
+            {
+                Path = conflict.Path,
+                TierId = Tier.Id,
+                Class = ClassOf(conflict.Path),
+                Base = conflict.Base,
+                Mine = conflict.Mine,
+                Theirs = conflict.Theirs,
+            });
+        }
+
         TargetDescription = Tier.Definition.Kind == SourceKind.LocalFile
             ? Tier.Definition.LocalFilePath is { Length: > 0 } file
                 ? $"{file} — pushing overwrites that file, after backing up what is in it."
@@ -309,6 +515,12 @@ public sealed partial class ChangesVm : ObservableObject
         Message = Changes.Count == 0
             ? $"{Tier.Id} matches what its source last handed over."
             : $"{Changes.Count} change(s) held in memory for {Tier.Id}, written to no source yet.";
+
+        if (Conflicts.Count > 0)
+        {
+            Message = $"{Conflicts.Count} key(s) on {Tier.Id} were changed both here and at the source. " +
+                      "Choose for each one below — the push stays off until every one is settled. " + Message;
+        }
 
         OnPropertyChanged(nameof(CanPush));
         OnPropertyChanged(nameof(What));
@@ -356,6 +568,9 @@ public sealed partial class ChangesVm : ObservableObject
         }
 
         editor.RevertAll();
+
+        // The edits still in conflict are this tier's changes too, and are given up with the rest.
+        _main.Store.ClearConflicts(Tier.Id);
         AfterDiscard();
     }
 
@@ -380,11 +595,13 @@ public sealed partial class ChangesVm : ObservableObject
     {
         var current = Tier?.Id;
 
-        var remaining = _main.Store.ModifiedTiers
-            .Select(id => _main.Documents.FirstOrDefault(d => d.Id.Equals(id, StringComparison.OrdinalIgnoreCase)))
-            .Where(d => d is not null)
-            .Select(d => d!)
-            .ToList();
+        // Where the tier being looked at sits among all the documents, taken before the list is
+        // rebuilt: if it has nothing left, the window moves to the next unsaved tier after it rather
+        // than back to the top, so a batch goes out in the order it is listed.
+        var documents = _main.Documents.ToList();
+        var at = documents.FindIndex(d => d.Id.Equals(current, StringComparison.OrdinalIgnoreCase));
+
+        var remaining = Unsaved();
 
         Tiers.Clear();
         foreach (var document in remaining)
@@ -393,6 +610,7 @@ public sealed partial class ChangesVm : ObservableObject
         }
 
         var next = Tiers.FirstOrDefault(d => d.Id.Equals(current, StringComparison.OrdinalIgnoreCase))
+                   ?? documents.Skip(at + 1).FirstOrDefault(d => Tiers.Contains(d))
                    ?? Tiers.FirstOrDefault();
 
         if (ReferenceEquals(next, Tier))
@@ -430,12 +648,13 @@ public sealed partial class ChangesVm : ObservableObject
     /// before would hand the next push a tier object nothing else is looking at.
     /// </para>
     /// </summary>
-    private void Pushed()
+    /// <param name="pushedTier">
+    /// The tier the push was for — not whichever one the picker shows by the time it finished, which
+    /// can have moved while the write was in flight and would lose that other tier's edits.
+    /// </param>
+    private void Pushed(string pushedTier)
     {
-        if (Tier is { } tier)
-        {
-            _main.Store.Drop(tier.Id);
-        }
+        _main.Store.Drop(pushedTier);
 
         _main.Tiers?.NotifyEditsChanged();
         Refresh();

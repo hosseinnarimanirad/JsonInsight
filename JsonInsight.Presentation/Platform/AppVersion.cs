@@ -6,9 +6,9 @@ namespace JsonInsight.Platform;
 /// What build this is, as one string both front ends show in the same place.
 ///
 /// <para>
-/// The number is not written down anywhere in the tree. MinVer derives it at build time from the
-/// nearest <c>v*</c> tag plus the number of commits since it — see the note in Directory.Build.props
-/// — and stamps it onto every assembly in the solution as
+/// It is <c>MAJOR.MINOR.COMMITS</c>. Only the first two numbers are written down, in
+/// Directory.Build.props; the third is the number of git commits, read at build time — see the note
+/// there — and the whole is stamped onto every assembly in the solution as
 /// <see cref="AssemblyInformationalVersionAttribute"/>. This class is the only thing that reads it
 /// back, so "what version is this" has one answer rather than one per window.
 /// </para>
@@ -25,28 +25,26 @@ namespace JsonInsight.Platform;
 public static class AppVersion
 {
     /// <summary>
-    /// The full informational version, e.g. <c>1.2.0</c> at a tag, or <c>1.2.1-alpha.0.7</c> seven
-    /// commits past one. Falls back to <c>0.0.0-unknown</c> if the attribute is somehow missing, which
+    /// The full informational version, e.g. <c>1.0.25</c> for the build of the twenty-fifth commit.
+    /// Falls back to <c>0.0.0-unknown</c> if the attribute is somehow missing, which
     /// is a build that was assembled by something other than this solution's build.
     /// </summary>
     public static string Full { get; } = Read();
 
     /// <summary>
     /// What goes in the header: <see cref="Full"/> with a <c>v</c> in front and any <c>+metadata</c>
-    /// suffix dropped. The SDK appends the commit hash there when SourceLink is in the build, which is
-    /// worth keeping in <see cref="Full"/> and is forty characters of noise beside a title.
+    /// suffix dropped. The build is told not to append one, so this is a guard for a build made some
+    /// other way: a commit hash is forty characters of noise beside a title.
     /// </summary>
     public static string Display { get; } = "v" + Trim(Full);
 
     /// <summary>
-    /// The tooltip behind <see cref="Display"/>. Says what the number means, because
-    /// <c>1.2.1-alpha.0.7</c> read cold looks like a broken release rather than a build seven commits
-    /// past v1.2.0.
+    /// The tooltip behind <see cref="Display"/>. Says what the last number means, because it is the
+    /// part that tells two builds apart.
     /// </summary>
     public static string Tooltip { get; } =
-        $"JsonInsight {Full}. Derived at build time from the nearest release tag and the number of " +
-        "commits since it, so a build with a -alpha suffix is a development build past that release " +
-        "rather than a pre-release of it.";
+        $"JsonInsight {Full}. The last number is the count of commits this build was made from, " +
+        "so it goes up with every commit and the same commit always builds as the same version.";
 
     private static string Read() =>
         typeof(AppVersion).Assembly

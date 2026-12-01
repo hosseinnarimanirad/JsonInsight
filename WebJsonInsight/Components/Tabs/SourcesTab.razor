@@ -75,7 +75,7 @@ else
                     <div class="src-c-on">
                         <input type="checkbox" checked="@row.Active" disabled="@(!row.CanActivate)"
                                title="@(row.CanActivate
-                                          ? "Compare this source. Four at a time; a fifth is refused with a reason."
+                                          ? "Work with this source: it is read, and shown on every tab. One that is not ticked is neither. Four at a time; a fifth is refused with a reason."
                                           : $"'{row.TierId}' is not one of the predefined environments, so it cannot be compared.")"
                                @onchange="e => row.Active = (bool?)e.Value ?? false" />
                     </div>
@@ -363,6 +363,10 @@ else
         { CanLoad: true } =>
             "Read this source now and show it on the Tier editor, All tiers and Text diff. Pull in " +
             "the title bar does all of them; this does one.",
+
+        { Active: false } =>
+            "Tick ON first. Load shows this source on the other tabs, and a source that is not " +
+            "ticked is shown on none of them.",
 
         _ =>
             "Press Test first. Load puts what it reads on every other tab, so it waits for something " +

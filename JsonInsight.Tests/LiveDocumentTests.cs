@@ -1,4 +1,5 @@
 using JsonInsight.Diff;
+using JsonInsight.Model;
 using JsonInsight.Promote;
 using JsonInsight.ViewModels;
 
@@ -294,6 +295,234 @@ public sealed class LiveDocumentTests
         Assert.Empty(main.Store.ModifiedTiers);
         Assert.Null(changes.Tier);
         Assert.False(main.HasUnsavedChanges);
+    }
+
+    /// <summary>
+    /// The tier list follows the documents' order, not the order the tiers were edited in, and the
+    /// window opens on the tier the Tier editor is showing when that one has changes.
+    /// </summary>
+    [Fact]
+    public void The_review_lists_tiers_in_source_order_and_opens_on_the_current_one()
+    {
+        var main = Seeded();
+        var order = main.Documents.Select(d => d.Id).ToList();
+        var first = order[0];
+        var last = order[^1];
+
+        // Edited last-to-first.
+        foreach (var id in new[] { last, first })
+        {
+            var document = main.Documents.First(d => d.Id == id);
+            main.Store.ApplyTree(document, System.Text.Json.Nodes.JsonNode.Parse("{\"Only\":1}")!);
+        }
+
+        main.PublishEdits();
+
+        // The Tier editor is on the last tier, so that is the one selected — in an unmoved list.
+        main.JsonEditor!.Tier = main.JsonEditor.Tiers.First(t => t.Id == last);
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+
+        Assert.Equal([first, last], changes.Tiers.Select(t => t.Id));
+        Assert.Equal(last, changes.Tier!.Id);
+
+        // With nothing left on it, the window moves on rather than closing the list.
+        changes.DiscardTierCommand.Execute(null);
+
+        Assert.Equal([first], changes.Tiers.Select(t => t.Id));
+        Assert.Equal(first, changes.Tier!.Id);
+    }
+
+    /// <summary>A current tier with nothing unsaved selects nothing: the list opens on its first row.</summary>
+    [Fact]
+    public void The_review_opens_on_the_first_tier_when_the_current_one_is_unchanged()
+    {
+        var main = Seeded();
+        var order = main.Documents.Select(d => d.Id).ToList();
+
+        foreach (var id in new[] { order[2], order[1] })
+        {
+            var document = main.Documents.First(d => d.Id == id);
+            main.Store.ApplyTree(document, System.Text.Json.Nodes.JsonNode.Parse("{\"Only\":1}")!);
+        }
+
+        main.PublishEdits();
+
+        // The store answers in the order the tiers were edited, which is what the list used to show.
+        Assert.Equal([order[2], order[1]], main.Store.ModifiedTiers);
+
+        main.JsonEditor!.Tier = main.JsonEditor.Tiers.First(t => t.Id == order[0]);
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+
+        Assert.Equal([order[1], order[2]], changes.Tiers.Select(t => t.Id));
+        Assert.Equal(order[1], changes.Tier!.Id);
+
+        // Taking the first one back moves to the next tier after it in the list.
+        changes.DiscardTierCommand.Execute(null);
+        Assert.Equal(order[2], changes.Tier!.Id);
+    }
+
+    // ------------------------------------------- edits over a newer version
+
+    /// <summary>dev as somebody else would have uploaded it: a later version with one key moved.</summary>
+    private static TierDocument NewerDev(string path, string json, int version = 26)
+    {
+        var root = Fixtures.Dev.Root.DeepClone();
+        var parent = JsonNavigator.Find(root, JsonInsight.Diff.ConfigPath.Parent(path))!.AsObject();
+        parent[JsonInsight.Diff.ConfigPath.Last(path)] = System.Text.Json.Nodes.JsonNode.Parse(json);
+
+        return Fixtures.AsTier("dev", version, OrdinalJsonWriter.SerializeToText(root));
+    }
+
+    private const string OtherPath = "PaymentSettings:Hub:Timeout";
+
+    /// <summary>
+    /// A fresh read of a tier used to drop every edit made on the copy it replaced. They are carried
+    /// over now: the tier shows the new version, still holds the edit, and still has it to push.
+    /// </summary>
+    [Fact]
+    public void A_fresh_read_of_an_edited_tier_keeps_the_edit_on_the_new_version()
+    {
+        var main = Seeded();
+        EditDev(main, "42");
+
+        var outcome = main.AdoptDocument(NewerDev(OtherPath, "777"));
+
+        Assert.NotNull(outcome);
+        Assert.Equal(1, outcome!.Kept);
+        Assert.Equal(0, outcome.Conflicts);
+        Assert.Contains(outcome.Summary, main.CarriedOver);
+
+        var dev = main.Documents.First(d => d.Id == "dev");
+        Assert.Equal(26, dev.VaultVersion);
+        Assert.True(dev.IsEdited);
+        Assert.Equal("42", dev.Flat.Find(Path)!.Value);
+        Assert.Equal("777", dev.Flat.Find(OtherPath)!.Value);
+
+        // Their change is the baseline now; only mine is unsaved.
+        Assert.True(main.HasUnsavedChanges);
+        var changes = new ChangesVm(main, checksOnOpen: false);
+        Assert.Equal([Path], changes.Changes.Select(c => c.Path));
+        Assert.Empty(changes.Conflicts);
+
+        // And the Tier editor, rebuilt around the new document, shows the edit rather than losing it.
+        Assert.Equal("42", main.JsonEditor!.Editor!.TextAt(Path));
+    }
+
+    /// <summary>
+    /// The same key changed on both sides. Neither wins unasked: the source's value stands, the push
+    /// is off, and the window lists the key with both values until one is chosen.
+    /// </summary>
+    [Fact]
+    public void A_key_changed_on_both_sides_blocks_the_push_until_it_is_chosen()
+    {
+        var main = Seeded();
+        EditDev(main, "42");
+
+        var outcome = main.AdoptDocument(NewerDev(Path, "7"));
+        Assert.Equal(1, outcome!.Conflicts);
+
+        // Nothing of mine is in the tree, and the tier is still unsaved.
+        Assert.Equal("7", main.Documents.First(d => d.Id == "dev").Flat.Find(Path)!.Value);
+        Assert.True(main.HasUnsavedChanges);
+        Assert.Contains("waiting for a choice", main.UnsavedSummary, StringComparison.Ordinal);
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+
+        var conflict = Assert.Single(changes.Conflicts);
+        Assert.Equal(Path, conflict.Path);
+        Assert.Equal("42", conflict.MineDisplay);
+        Assert.Equal("7", conflict.TheirsDisplay);
+        Assert.Empty(changes.Changes);
+        Assert.False(changes.CanPushNow);
+
+        changes.KeepMineCommand.Execute(conflict);
+
+        Assert.Empty(changes.Conflicts);
+        Assert.Equal([Path], changes.Changes.Select(c => c.Path));
+        Assert.NotNull(changes.Push);
+        Assert.Equal("42", main.Documents.First(d => d.Id == "dev").Flat.Find(Path)!.Value);
+    }
+
+    [Fact]
+    public void Keeping_theirs_on_the_only_conflict_leaves_nothing_unsaved()
+    {
+        var main = Seeded();
+        EditDev(main, "42");
+        main.AdoptDocument(NewerDev(Path, "7"));
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+        changes.KeepTheirsCommand.Execute(changes.Conflicts.Single());
+
+        Assert.False(main.HasUnsavedChanges);
+        Assert.Null(changes.Tier);
+        Assert.Equal("7", main.Documents.First(d => d.Id == "dev").Flat.Find(Path)!.Value);
+    }
+
+    /// <summary>Discarding a tier's changes gives up the ones still in conflict too.</summary>
+    [Fact]
+    public void Discarding_a_tier_gives_up_its_conflicts_as_well()
+    {
+        var main = Seeded();
+        EditDev(main, "42");
+        main.AdoptDocument(NewerDev(Path, "7"));
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+        changes.DiscardTierCommand.Execute(null);
+
+        Assert.False(main.HasUnsavedChanges);
+        Assert.Empty(main.Store.Conflicts("dev"));
+    }
+
+    /// <summary>
+    /// What the Update button in the window does once it has read the source: the tier moves to the
+    /// new version under the same window, with the changes still listed and a line saying so.
+    /// </summary>
+    [Fact]
+    public void Updating_from_the_review_window_keeps_the_changes_listed()
+    {
+        var main = Seeded();
+        EditDev(main, "42");
+
+        var changes = new ChangesVm(main, checksOnOpen: false);
+        Assert.Equal(25, changes.Tier!.VaultVersion);
+
+        changes.AdoptFresh(NewerDev(OtherPath, "777"));
+
+        Assert.Equal("dev", changes.Tier!.Id);
+        Assert.Equal(26, changes.Tier.VaultVersion);
+        Assert.Equal([Path], changes.Changes.Select(c => c.Path));
+        Assert.Contains(changes.PushReport, line => line.Contains("Vault v25 → Vault v26", StringComparison.Ordinal));
+        Assert.Equal(26, changes.Push!.Tier!.VaultVersion);
+    }
+
+    /// <summary>A secret in conflict is described on every side, never printed.</summary>
+    [Fact]
+    public void A_conflict_on_a_secret_shows_neither_value()
+    {
+        var row = new ConflictRowVm
+        {
+            Path = "X:Password",
+            TierId = "dev",
+            Class = JsonInsight.Model.ValueClass.Secret,
+            Base = "\"old-secret-value\"",
+            Mine = "\"my-secret-value\"",
+            Theirs = null,
+        };
+
+        Assert.DoesNotContain("my-secret-value", row.MineDisplay, StringComparison.Ordinal);
+        Assert.DoesNotContain("old-secret-value", row.BaseDisplay, StringComparison.Ordinal);
+        Assert.Equal("(removed)", row.TheirsDisplay);
+
+        var section = new ConflictRowVm
+        {
+            Path = "X", TierId = "dev", Class = JsonInsight.Model.ValueClass.Business,
+            Base = null, Mine = "{\"Password\":\"p\",\"User\":\"u\"}", Theirs = "[1,2,3]",
+        };
+
+        Assert.Equal("section, 2 key(s)", section.MineDisplay);
+        Assert.Equal("array, 3 item(s)", section.TheirsDisplay);
     }
 
     /// <summary>The top bar's push button is off until something is actually unsaved.</summary>

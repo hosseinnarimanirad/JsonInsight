@@ -468,6 +468,23 @@ public sealed class UiSmokeTests
                 Assert.NotNull(vm.BuildUpdated());
 
                 Render(new ChangesDialog(vm));
+
+                // And again with a key changed on both sides, which is when the conflict list and
+                // its two buttons are on screen: the tier read again with the edited key moved.
+                var tier = vm.Tier!;
+                var theirs = tier.Root.DeepClone();
+                JsonInsight.Promote.JsonNavigator
+                    .Find(theirs, "ConnectionStrings:Couchbase:Modules:Auth")!
+                    .AsObject()["Url"] = "couchbase://somebody-else";
+
+                main.AdoptDocument(new SampleFiles().AsTier(
+                    tier.Id, 99, JsonInsight.Promote.OrdinalJsonWriter.SerializeToText(theirs)));
+
+                var conflicted = new ChangesVm(main, checksOnOpen: false);
+                conflicted.Tier = conflicted.Tiers.First(t => t.Id == tier.Id);
+                Assert.NotEmpty(conflicted.Conflicts);
+
+                Render(new ChangesDialog(conflicted));
             }
 
             return listener.Errors;

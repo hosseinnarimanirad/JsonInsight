@@ -182,8 +182,12 @@ public sealed partial class VaultConnectionVm : ObservableObject
         OnPropertyChanged(nameof(HasRestartBodyProblem));
     }
 
-    /// <summary>Whether this source is one of the columns being compared. See <see cref="SourceCatalog.MaxActive"/>.</summary>
+    /// <summary>
+    /// Whether this source is part of the work: read, and shown on every tab. An unticked one is
+    /// neither. See <see cref="SourceCatalog.MaxActive"/>.
+    /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLoad))]
     private bool _active;
 
     /// <summary>
@@ -239,9 +243,10 @@ public sealed partial class VaultConnectionVm : ObservableObject
 
     /// <summary>
     /// Whether Load has been earned. It waits on a Test that succeeded, and stops waiting the moment
-    /// the row is edited again — see <see cref="TestPassed"/>.
+    /// the row is edited again — see <see cref="TestPassed"/>. It also needs the row ticked ON: Load
+    /// puts the source on the other tabs, and an unticked source is on none of them.
     /// </summary>
-    public bool CanLoad => TestPassed && !Busy;
+    public bool CanLoad => Active && TestPassed && !Busy;
 
     public bool IsVault => Kind == SourceKind.Vault;
 
@@ -1127,6 +1132,13 @@ public sealed partial class VaultVm : ObservableObject
 
         // Both views disable the button for this, so it is only reachable by a caller that went round
         // them. Said rather than ignored: a Load that quietly did nothing would look like a failed one.
+        if (!row.Active)
+        {
+            row.Status = "Tick ON first. Load shows this source on the other tabs, and a source that " +
+                         "is not ticked is shown on none of them.";
+            return;
+        }
+
         if (!row.TestPassed)
         {
             row.Status = "Test this source first — Load turns on once a test has read it. " +
@@ -1171,10 +1183,11 @@ public sealed partial class VaultVm : ObservableObject
                     return;
                 }
 
-                _main.AdoptDocument(document);
+                var carried = _main.AdoptDocument(document);
 
                 row.Status = $"Loaded — {document.Flat.Count} keys. It is on the other tabs now; " +
-                             "no need to pull.";
+                             "no need to pull." +
+                             (carried is null ? string.Empty : $" {carried.Summary}");
                 _main.Log.Info($"{row.Label} loaded on its own — {document.Flat.Count} keys.");
             },
             // A source that could not be read is a finding rather than a status line that scrolls

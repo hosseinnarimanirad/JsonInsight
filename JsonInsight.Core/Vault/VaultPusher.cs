@@ -70,26 +70,25 @@ public sealed record PushPlan(
     /// </para>
     ///
     /// <para>
-    /// The way out is deliberately manual, and the sentence says so: pull again and redo the change
-    /// against what is there now. This app cannot merge two documents and must not pretend to — and
-    /// pulling replaces what is in memory, which is the one thing worth warning about before somebody
-    /// does it with unsaved work in front of them.
+    /// The way out used to be manual — pull, lose the edits, redo them. It is one press now: the
+    /// source is read again and the edits are carried over to what it holds, key by key (see
+    /// <c>DocumentStore.Rebase</c>). This refusal stays exactly as strict as it was; what changed is
+    /// that the plan it refuses can be rebuilt on the live version without retyping anything.
     /// </para>
     /// </summary>
     public string? Stale => BaseMatchesLive ? null : Kind switch
     {
         SourceKind.LocalFile =>
             $"Nothing was written. {SecretPath} has changed on disk since this tier was loaded, so writing " +
-            "would replace whatever is there now with a document that never saw it. Save your work " +
-            "outside this app first — pulling replaces what is in memory, and these changes are only " +
-            "here — then pull again, redo them against the file as it now stands, and write.",
+            "would replace whatever is there now with a document that never saw it. Re-read the file " +
+            "and keep your changes: they are re-applied on the file as it now stands, and a key that " +
+            "changed on both sides is listed for you to choose.",
 
         _ =>
             $"Nothing was sent. This was built from v{BaseVersion:00} and {SecretPath} now holds " +
             $"v{LiveVersion:00} — somebody uploaded in between, and pushing would replace their version " +
-            "rather than merge with it. Save your work outside this app first — pulling replaces what " +
-            $"is in memory, and these changes are only here — then pull again, redo them against " +
-            $"v{LiveVersion:00}, and push.",
+            $"rather than merge with it. Update to v{LiveVersion:00} and keep your changes: they are " +
+            "re-applied on that version, and a key that changed on both sides is listed for you to choose.",
     };
 
     /// <summary>The one line naming where this goes, shown before the confirmation is typed.</summary>
