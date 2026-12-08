@@ -172,6 +172,8 @@ public sealed class VaultClient : IDisposable
             .GetAsync("v1/sys/internal/ui/mounts", cancellationToken)
             .ConfigureAwait(false);
 
+        ThrowIfRedirect(response);
+
         if (!response.IsSuccessStatusCode)
         {
             return null;
@@ -245,6 +247,8 @@ public sealed class VaultClient : IDisposable
             .GetAsync($"v1/{mount}/data/{path}{query}", cancellationToken)
             .ConfigureAwait(false);
 
+        ThrowIfRedirect(response);
+
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
@@ -309,6 +313,8 @@ public sealed class VaultClient : IDisposable
         using var response = await _client
             .PostAsync($"v1/{mount}/data/{path}", content, cancellationToken)
             .ConfigureAwait(false);
+
+        ThrowIfRedirect(response);
 
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
@@ -456,6 +462,8 @@ public sealed class VaultClient : IDisposable
         using var request = new HttpRequestMessage(new HttpMethod("LIST"), $"v1/{mount}/metadata/{path}");
         using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
+        ThrowIfRedirect(response);
+
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return [];
@@ -503,6 +511,8 @@ public sealed class VaultClient : IDisposable
         using var response = await _client
             .GetAsync($"v1/{mount}/metadata/{path}", cancellationToken)
             .ConfigureAwait(false);
+
+        ThrowIfRedirect(response);
 
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
@@ -627,6 +637,33 @@ public sealed class VaultClient : IDisposable
         }
 
         return (inner, version.GetInt32(), created);
+    }
+
+    /// <summary>
+    /// Throws when Vault answered with a redirect. Redirects are not followed (see
+    /// <see cref="VaultHttpHandlers"/>): following one turns a write into a read, and the usual cause,
+    /// an <c>http://</c> address redirected to <c>https://</c>, has already sent the token in clear.
+    /// The answer is to configure the address the redirect points at.
+    /// </summary>
+    private void ThrowIfRedirect(HttpResponseMessage response)
+    {
+        var code = (int)response.StatusCode;
+        if (code is < 300 or > 399)
+        {
+            return;
+        }
+
+        var location = response.Headers.Location;
+        var target = location is null
+            ? "another address"
+            : location.IsAbsoluteUri ? location.GetLeftPart(UriPartial.Authority) : location.ToString();
+
+        throw new InvalidOperationException(
+            $"Vault at {_address} answered {code} and redirects to {target}. Nothing was read or written. " +
+            $"Set this connection's address to {target} in the Vault tab" +
+            (_address.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                ? " — the token was just sent over plain HTTP to reach this redirect."
+                : "."));
     }
 
     /// <summary>

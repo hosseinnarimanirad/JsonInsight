@@ -40,6 +40,12 @@ internal static class VaultHttpHandlers
             // Under the 75 s keep-alive a typical reverse proxy in front of Vault uses, so an idle
             // connection is dropped here before the far end drops it under a request.
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(60),
+
+            // Never followed. On a 301/302 HttpClient re-sends a POST as a GET, so a push to an
+            // http:// address that redirects to https:// silently became a read of the secret,
+            // which then looked like a write that "did not report a version". VaultClient turns
+            // any 3xx into a message naming the address to configure instead.
+            AllowAutoRedirect = false,
         };
 
         if (allowInsecureTls)

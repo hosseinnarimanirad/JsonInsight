@@ -110,6 +110,25 @@ public sealed class TierDocument
         FileModifiedUtc = FileModifiedUtc,
     };
 
+    /// <summary>
+    /// The same tier as its source holds it right after this document was written there: what was
+    /// shown (<see cref="Live"/>) becomes the baseline and nothing is left unsaved. Used only when
+    /// the read-back after a push fails, so the Tier editor still has a document under its tree.
+    /// </summary>
+    public TierDocument AsWritten(int? version) => new()
+    {
+        Definition = Definition,
+        Root = Live.DeepClone(),
+        Flat = Flat,
+        Origin = Origin,
+        VaultVersion = version ?? VaultVersion,
+        VaultCreatedTime = VaultCreatedTime,
+        VaultAddress = VaultAddress,
+        VaultSecretPath = VaultSecretPath,
+        FilePath = FilePath,
+        FileModifiedUtc = FileModifiedUtc,
+    };
+
     public string Id => Definition.Id;
 
     public string Label => Definition.Label;

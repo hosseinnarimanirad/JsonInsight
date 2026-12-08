@@ -137,8 +137,45 @@ public sealed partial class JsonEditorVm : ObservableObject
     /// <summary>Names array elements the way the flattener does, so a tree path and a grid path agree.</summary>
     private readonly ArrayStrategies _arrays = ArrayStrategies.Load();
 
-    [ObservableProperty]
     private TierDocument? _tier;
+
+    /// <summary>
+    /// True while <see cref="AdoptRefreshedDocuments"/> swaps the documents in <see cref="Tiers"/>.
+    /// </summary>
+    private bool _replacingTiers;
+
+    /// <summary>
+    /// The tier this tab is on.
+    ///
+    /// <para>
+    /// Hand-written rather than generated so that one write can be refused: the null a WPF ComboBox
+    /// sends back when its selected item is replaced in its ItemsSource. Publishing edits swaps each
+    /// edited tier's document for its refreshed copy, and that null used to land here, clearing the
+    /// tree, losing the selected node, and making the Pending changes window (which opens on this
+    /// tier) fall back to the first edited one. The refreshed copy is put back right after the swap.
+    /// </para>
+    /// </summary>
+    public TierDocument? Tier
+    {
+        get => _tier;
+        set
+        {
+            if (value is null && _replacingTiers)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(_tier, value))
+            {
+                return;
+            }
+
+            OnPropertyChanging();
+            _tier = value;
+            OnTierChanged(value);
+            OnPropertyChanged();
+        }
+    }
 
     [ObservableProperty]
     private JsonNodeVm? _selectedNode;
@@ -841,26 +878,36 @@ public sealed partial class JsonEditorVm : ObservableObject
     /// </summary>
     internal void AdoptRefreshedDocuments(IReadOnlyList<TierDocument> documents, IReadOnlyList<string> refreshed)
     {
-        for (var i = 0; i < Tiers.Count; i++)
+        // Read before the swap: replacing the selected document makes the tier picker drop its
+        // selection, and the null it writes back is refused while this runs (see Tier).
+        var current = Tier;
+
+        _replacingTiers = true;
+        try
         {
-            if (documents.FirstOrDefault(d => d.Id.Equals(Tiers[i].Id, StringComparison.OrdinalIgnoreCase))
-                is { } replacement && !ReferenceEquals(replacement, Tiers[i]))
+            for (var i = 0; i < Tiers.Count; i++)
             {
-                Tiers[i] = replacement;
+                if (documents.FirstOrDefault(d => d.Id.Equals(Tiers[i].Id, StringComparison.OrdinalIgnoreCase))
+                    is { } replacement && !ReferenceEquals(replacement, Tiers[i]))
+                {
+                    Tiers[i] = replacement;
+                }
             }
         }
+        finally
+        {
+            _replacingTiers = false;
+        }
 
-        if (Tier is not { } current)
+        if (current is null)
         {
             return;
         }
 
         // The field on purpose, not the property: assigning the property runs OnTierChanged, and
         // this is the same tier, re-pointed at its refreshed document. The notification is raised by
-        // hand so bindings still follow.
-#pragma warning disable MVVMTK0034
+        // hand so bindings (the tier picker among them) select the new copy.
         _tier = Tiers.FirstOrDefault(d => d.Id.Equals(current.Id, StringComparison.OrdinalIgnoreCase)) ?? current;
-#pragma warning restore MVVMTK0034
         OnPropertyChanged(nameof(Tier));
 
         if (!refreshed.Contains(current.Id, StringComparer.OrdinalIgnoreCase))
@@ -880,7 +927,7 @@ public sealed partial class JsonEditorVm : ObservableObject
 
     // ----------------------------------------------------------------- events
 
-    partial void OnTierChanged(TierDocument? value)
+    private void OnTierChanged(TierDocument? value)
     {
         // A history is one secret's; another tier is another secret.
         CloseHistory();

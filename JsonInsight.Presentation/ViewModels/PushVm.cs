@@ -451,20 +451,29 @@ public sealed partial class PushVm : ObservableObject
             _main.Status = $"Wrote {Tier.Id} to disk.";
         }
 
-        // The changes are at their source now, so this tier has nothing unsaved left. Dropped whoever
-        // supplied the document: the Tier editor's copy is exactly what was just written, and leaving
-        // it holding an "edit" against the state it was read in would keep claiming otherwise.
-        _main.Store.Drop(Tier.Id);
-
-        // Said here as well as by the read-back's rebuild, because a read-back that fails rebuilds
-        // nothing — and the top bar would go on offering to push what was just pushed.
-        _main.NoteUnsavedChanged();
-
         PushedTier = Tier.Id;
         NotifyState();
 
-        await AdoptWhatWasWrittenAsync(Tier).ConfigureAwait(true);
+        await AdoptWhatWasWrittenAsync(Tier, result.Version).ConfigureAwait(true);
         _main.Tiers?.NotifyEditsChanged();
+    }
+
+    /// <summary>
+    /// Replaces the tier's document with what its source now holds, and drops its edits in the same
+    /// step.
+    ///
+    /// <para>
+    /// The changes are at their source now, so this tier has nothing unsaved left. The drop used to
+    /// happen before the read-back was awaited, which left the Tier editor showing its tree with no
+    /// document behind it — every node clicked showed nothing — until the read-back rebuilt it, and
+    /// for good when the read-back failed. Dropping and adopting together leaves no such gap, and the
+    /// rebuild also tells the top bar there is nothing left to push.
+    /// </para>
+    /// </summary>
+    private void Settle(TierDocument written)
+    {
+        _main.Store.Drop(written.Id);
+        _main.AdoptDocument(written);
     }
 
     /// <summary>
@@ -483,8 +492,9 @@ public sealed partial class PushVm : ObservableObject
     /// of not re-reading is a stale version number until the next pull.
     /// </para>
     /// </summary>
-    private async Task AdoptWhatWasWrittenAsync(TierDocument tier)
+    private async Task AdoptWhatWasWrittenAsync(TierDocument tier, int? version)
     {
+        string problem;
         try
         {
             var reread = await Provider
@@ -493,18 +503,22 @@ public sealed partial class PushVm : ObservableObject
 
             if (reread.Document is { } written)
             {
-                _main.AdoptDocument(written);
+                Settle(written);
                 return;
             }
 
-            Notes.Add($"Written, but {tier.Id} could not be read back — {reread.Problem} " +
-                      "Pull when you can; nothing was lost.");
+            problem = reread.Problem ?? "no document came back.";
         }
         catch (Exception ex)
         {
-            Notes.Add($"Written, but {tier.Id} could not be read back — {ex.Message} " +
-                      "Pull when you can; nothing was lost.");
+            problem = ex.Message;
         }
+
+        // What was sent is what the source holds, so the tier is rebuilt from that rather than left
+        // holding edits that are already written.
+        Settle(tier.AsWritten(version));
+        Notes.Add($"Written, but {tier.Id} could not be read back — {problem} " +
+                  "Pull when you can; nothing was lost.");
     }
 
     /// <summary>
